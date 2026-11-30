@@ -31,6 +31,8 @@ const ASSETS = [
     '/js/feature-loader.js',
     '/js/insights.js',
     '/js/notes.js',
+    '/js/ops.js',
+    `/js/ops.js?v=${APP_V}`,
     '/js/prompts.js',
     `/js/prompts.js?v=${APP_V}`,
     '/js/pwa-update.js',

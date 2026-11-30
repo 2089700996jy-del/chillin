@@ -63,6 +63,7 @@ import { handleBotProfileApi } from './src/bot-memory.js';
 import { handleBotPreferencesApi } from './src/bot-preferences.js';
 import { handleBotOutreachApi } from './src/bot-outreach.js';
 import { runScheduled } from './src/maintenance.js';
+import { handleInternalOpsEvent, handleOpsApi } from './src/ops.js';
 
 /** Keep in sync with js/version.js — used by PWA update probe (bypasses Pages CDN). */
 const APP_VERSION = '2.5.288';
@@ -116,6 +117,11 @@ async function router(path, method, request, env, ctx) {
         return handleFileView(fileId, request, env, db, authenticate);
     }
 
+    // 内部跨仓/CLI 运维事件回传（在普通会话鉴权之外单独执行严格 HMAC-SHA256 验签与防重放）
+    if (path === '/api/internal/ops-events' && method === 'POST') {
+        return handleInternalOpsEvent(request, env, db);
+    }
+
     // ==================== 鉴权闸门（以下路由全量要求登录） ====================
     const userId = await authenticate(request, db);
     if (!userId) {
@@ -134,6 +140,9 @@ async function router(path, method, request, env, ctx) {
     if (path.startsWith('/api/bot/preferences')) return handleBotPreferencesApi(request, env, url, db, userId);
     // 主动关怀：应用内开关「偶尔主动想起你」，与微信里一句话开关共用同一份状态
     if (path.startsWith('/api/bot/outreach')) return handleBotOutreachApi(request, env, url, db, userId);
+
+    // 系统运维总览与任务运行明细（仅运维授权用户可读）
+    if (path.startsWith('/api/ops/')) return handleOpsApi(path, method, url, env, db, userId, APP_VERSION);
 
     // ── 账号与文件 ──
     if (path === '/api/upload' && method === 'POST') return handleUpload(request, env, db, userId);

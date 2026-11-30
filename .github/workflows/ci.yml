@@ -68,10 +68,38 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Prepare deployment metadata
+        id: meta
+        run: |
+          if ! [[ "${GITHUB_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::GITHUB_SHA is not a valid 40-char hex SHA: '${GITHUB_SHA}'"
+            exit 1
+          fi
+          echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
       - name: Deploy Cloudflare Worker
+        id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler deploy
+        run: |
+          DEPLOYED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          npx wrangler deploy \
+            --var "CHILLIN_GIT_SHA:${GITHUB_SHA}" \
+            --var "CHILLIN_DEPLOYED_AT:${DEPLOYED_AT}" \
+            --var "CHILLIN_ENV:production"
+
+      - name: Report Worker deployment result
+        if: always()
+        env:
+          CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
+          CHILLIN_OPS_WEBHOOK_SECRET: ${{ secrets.OPS_WEBHOOK_SECRET_DEPLOY }}
+        run: |
+          node scripts/ops-report.mjs \
+            --event-type worker.deployment.completed \
+            --key-id deploy \
+            --conclusion "${{ steps.deploy.outcome }}" \
+            --started-at "${{ steps.meta.outputs.started_at }}" \
+            --summary "Worker deploy (${GITHUB_SHA:0:7}): ${{ steps.deploy.outcome }}"
 
   notify-qa:
     name: Dispatch Cross-Repo QA

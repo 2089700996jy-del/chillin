@@ -151,6 +151,10 @@
                     <span class="sidebar-item-label">Agent 操作台</span>
                     <span class="sidebar-agent-badge" id="sidebar-agent-badge" hidden>0</span>
                 </a>
+                <a href="#/ops" class="sidebar-nav-item nav-item sidebar-ops-item" id="sidebar-btn-ops" data-view="ops" aria-label="系统运维">
+                    <svg class="sidebar-item-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20v-6"/><path d="M6 20V10"/><path d="M18 20V4"/></svg>
+                    <span class="sidebar-item-label">系统运维</span>
+                </a>
             </div>
         </div>
 
@@ -1100,6 +1104,18 @@
                     <div id="cockpit-handoff-wrap" class="cockpit-handoff-wrap"></div>
                 </div>
             </div>
+        </section>
+
+        <!-- VIEW: DESKTOP OPS CONSOLE (仅桌面 Web 端) -->
+        <section id="view-ops" class="view-section ops-console-view" aria-label="系统运维面板">
+            <header class="ops-header">
+                <div>
+                    <h2 class="ops-title">系统运维与跨仓联动</h2>
+                    <p class="ops-subtitle">Cron 心跳与故障聚合 · 三端 SHA 一致性 · QA / 部署 / 备份与恢复演练</p>
+                </div>
+                <button type="button" class="ops-refresh-btn" id="ops-refresh-btn">刷新状态</button>
+            </header>
+            <div id="ops-console-root" class="ops-console-root"></div>
         </section>
 
     </main>

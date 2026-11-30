@@ -810,13 +810,18 @@ export async function pollClawAccounts(env, db, fetchImpl = fetch, options = {})
     ).bind(MAX_ACCOUNTS_PER_RUN).all();
     const accounts = (rows && rows.results) || [];
     const slice = accounts.length ? Math.max(POLL_MIN_SLICE_MS, Math.floor(budget / accounts.length)) : budget;
+    let errors = 0;
+    let lastError = null;
     for (const account of accounts) {
         const accountDeadline = Math.min(runDeadline, Date.now() + slice);
         try {
             await pollAccountUntilDeadline(env, db, account, fetchImpl, accountDeadline, opts.errorBackoffMs, opts.defer);
         } catch (err) {
-            console.error('[bot-claw] 轮询失败 id=' + account.id + ': ' + (err && err.message));
-            await markAccountError(db, account.id, err && err.message);
+            errors += 1;
+            lastError = err && err.message ? err.message : String(err);
+            console.error('[bot-claw] 轮询失败 id=' + account.id + ': ' + lastError);
+            await markAccountError(db, account.id, lastError);
         }
     }
+    return { accounts: accounts.length, errors, lastError };
 }

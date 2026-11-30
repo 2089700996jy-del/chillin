@@ -18,6 +18,7 @@ const LOADERS = {
     prompts: () => import(`./prompts.js${versionQuery}`).then((m) => m.initPrompts),
     upload: () => import(`./upload.js${versionQuery}`).then((m) => m.initUpload),
     'agent-goals': () => import(`./agent-goals.js${versionQuery}`).then((m) => m.initAgentGoals),
+    ops: () => import(`./ops.js${versionQuery}`).then((m) => m.initOps),
 };
 
 const pending = new Map();
