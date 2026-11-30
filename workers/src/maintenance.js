@@ -73,7 +73,7 @@ export async function runScheduled(env, event, pollOptions, ctx) {
         const east8Date = new Date(scheduledMs + 8 * 3600 * 1000);
         // 允许在 08:00 ~ 08:15 滑动窗口内触发，抗调度抖动；bot_weather_daily.notified 状态机保证每日单发幂等
         if (east8Date.getUTCHours() === 8 && east8Date.getUTCMinutes() < 15) {
-            try { await runMorningWeatherCare(env, env.DB, undefined, pollOptions); }
+            try { await runMorningWeatherCare(env, env.DB, undefined, { ...(pollOptions || {}), nowMs: scheduledMs }); }
             catch (err) { console.error('[scheduled] bot weather care failed:', err); }
         }
         const opts = Object.assign({}, pollOptions);
