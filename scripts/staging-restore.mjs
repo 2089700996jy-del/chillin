@@ -74,7 +74,7 @@ function splitSqlStatements(sqlText) {
     return statements;
 }
 
-function buildSqlChunks(sqlText, maxChunkBytes = 256 * 1024) {
+function buildSqlChunks(sqlText, maxChunkBytes = 64 * 1024) {
     const statements = splitSqlStatements(sqlText);
     const chunks = [];
     let current = ['PRAGMA defer_foreign_keys=TRUE;'];
