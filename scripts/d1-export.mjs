@@ -44,11 +44,25 @@ export function createWrangler(cwd) {
 }
 
 export function queryD1Json(run, binding, target, sql) {
-    const out = run(['d1', 'execute', binding, target, '--json', '--command', sql], true);
-    const parsed = JSON.parse(out);
-    const rows = parsed && parsed[0] && parsed[0].results;
-    if (!Array.isArray(rows)) throw new Error('D1 查询没有返回 results');
-    return rows;
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+            const out = run(['d1', 'execute', binding, target, '--json', '--command', sql], true);
+            const parsed = JSON.parse(out);
+            const rows = parsed && parsed[0] && parsed[0].results;
+            if (!Array.isArray(rows)) throw new Error('D1 查询没有返回 results');
+            return rows;
+        } catch (err) {
+            lastErr = err;
+            const detail = String((err && (err.stdout || err.stderr || err.message)) || '');
+            const transient = /7500|internal error|ECONNRESET|ETIMEDOUT|502|503|504/i.test(detail);
+            if (!transient || attempt === 3 || target === '--local') throw err;
+            const waitSec = attempt * 3;
+            console.warn(`[d1-export] 远端 D1 临时错误 (attempt ${attempt}/3)，${waitSec}s 后重试…`);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitSec * 1000);
+        }
+    }
+    throw lastErr;
 }
 
 const SCHEMA_QUERY = "SELECT type, name, sql FROM sqlite_master "
