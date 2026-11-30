@@ -21,17 +21,7 @@ const STAGING_DB_NAME = process.env.CHILLIN_STAGING_D1_NAME || 'chillin-db-stagi
 const STAGING_DB_ID = process.env.CHILLIN_STAGING_D1_ID || 'd3e76cf6-e00b-4761-bcc5-0ebb9711ff72';
 const STAGING_BUCKET = process.env.CHILLIN_STAGING_R2_BUCKET || 'chillin-media-staging';
 
-if (STAGING_DB_ID === PROD_DB_ID || STAGING_BUCKET === PROD_BUCKET || STAGING_DB_NAME === 'chillin-db') {
-    console.error('[staging-restore] 拒绝执行：目标指向生产环境资源');
-    process.exit(1);
-}
-
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const backupDir = process.argv.slice(2).find((a) => !a.startsWith('--'));
-if (!backupDir || !fs.existsSync(backupDir)) {
-    console.error('用法：node scripts/staging-restore.mjs <backups/full-dir>');
-    process.exit(1);
-}
 
 function splitSqlStatements(sqlText) {
     const statements = [];
@@ -74,13 +64,147 @@ function splitSqlStatements(sqlText) {
     return statements;
 }
 
-function buildSqlChunks(sqlText, maxChunkBytes = 64 * 1024) {
-    const statements = splitSqlStatements(sqlText);
+export function extractTableColumns(statements) {
+    const map = new Map();
+    for (const stmt of statements) {
+        const m = stmt.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z0-9_]+))\s*\(([\s\S]+)\)\s*;?$/i);
+        if (!m) continue;
+        const tableName = m[1] || m[2];
+        const body = m[3];
+        const cols = [];
+        let depth = 0;
+        let inQuote = false;
+        let cur = '';
+        for (let i = 0; i < body.length; i++) {
+            const ch = body[i];
+            const next = body[i + 1];
+            if (ch === "'") {
+                cur += ch;
+                if (inQuote && next === "'") { cur += next; i++; }
+                else inQuote = !inQuote;
+                continue;
+            }
+            if (!inQuote) {
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                else if (ch === ',' && depth === 0) {
+                    cols.push(cur.trim());
+                    cur = '';
+                    continue;
+                }
+            }
+            cur += ch;
+        }
+        if (cur.trim()) cols.push(cur.trim());
+        const colNames = [];
+        for (const def of cols) {
+            if (/^(CONSTRAINT|PRIMARY\s+KEY|UNIQUE|CHECK|FOREIGN\s+KEY)\b/i.test(def)) continue;
+            const cm = def.match(/^(?:"([^"]+)"|([A-Za-z0-9_]+))\s+/);
+            if (cm) colNames.push(cm[1] || cm[2]);
+        }
+        if (colNames.length) map.set(tableName, colNames);
+    }
+    return map;
+}
+
+function splitTopLevelValues(valuesBody) {
+    const items = [];
+    let depth = 0;
+    let inQuote = false;
+    let cur = '';
+    for (let i = 0; i < valuesBody.length; i++) {
+        const ch = valuesBody[i];
+        const next = valuesBody[i + 1];
+        if (ch === "'") {
+            cur += ch;
+            if (inQuote && next === "'") { cur += next; i++; }
+            else inQuote = !inQuote;
+            continue;
+        }
+        if (!inQuote) {
+            if (ch === '(') depth++;
+            else if (ch === ')') depth--;
+            else if (ch === ',' && depth === 0) {
+                items.push(cur.trim());
+                cur = '';
+                continue;
+            }
+        }
+        cur += ch;
+    }
+    if (cur.trim()) items.push(cur.trim());
+    return items;
+}
+
+function sliceSqlStringLiteral(literal, maxChunkBytes = 32 * 1024) {
+    // literal starts and ends with '
+    const inner = literal.slice(1, -1);
+    const pieces = [];
+    let cur = '';
+    let curBytes = 0;
+    for (let i = 0; i < inner.length; i++) {
+        let token = inner[i];
+        if (token === "'" && inner[i + 1] === "'") {
+            token = "''";
+            i += 1;
+        }
+        const tokenBytes = Buffer.byteLength(token, 'utf8');
+        if (cur && curBytes + tokenBytes > maxChunkBytes) {
+            pieces.push(`'${cur}'`);
+            cur = token;
+            curBytes = tokenBytes;
+        } else {
+            cur += token;
+            curBytes += tokenBytes;
+        }
+    }
+    pieces.push(`'${cur}'`);
+    return pieces;
+}
+
+export function expandOversizedInsert(stmt, tableColsMap, maxStmtBytes = 64 * 1024) {
+    if (Buffer.byteLength(stmt, 'utf8') <= maxStmtBytes) return [stmt];
+    const m = stmt.match(/^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(?:"([^"]+)"|([A-Za-z0-9_]+))\s+VALUES\s*\(([\s\S]+)\)\s*;?$/i);
+    if (!m) return [stmt];
+    const tableName = m[1] || m[2];
+    const colNames = tableColsMap.get(tableName);
+    if (!colNames) return [stmt];
+
+    const values = splitTopLevelValues(m[3]);
+    if (values.length !== colNames.length) return [stmt];
+
+    const updates = [];
+    const safeTable = `"${tableName.replace(/"/g, '""')}"`;
+    const newValues = values.map((val, idx) => {
+        if (!val.startsWith("'") || !val.endsWith("'") || Buffer.byteLength(val, 'utf8') <= 24 * 1024) {
+            return val;
+        }
+        const safeCol = `"${colNames[idx].replace(/"/g, '""')}"`;
+        const pieces = sliceSqlStringLiteral(val, 24 * 1024);
+        for (const piece of pieces) {
+            updates.push(`UPDATE ${safeTable} SET ${safeCol} = COALESCE(${safeCol}, '') || ${piece} WHERE rowid = (SELECT MAX(rowid) FROM ${safeTable});`);
+        }
+        return "''";
+    });
+
+    const baseInsert = `INSERT INTO ${safeTable} VALUES(${newValues.join(', ')});`;
+    return [baseInsert, ...updates];
+}
+
+export function buildSqlChunks(sqlText, maxChunkBytes = 64 * 1024) {
+    const rawStatements = splitSqlStatements(sqlText);
+    const tableColsMap = extractTableColumns(rawStatements);
+    const statements = [];
+    for (const stmt of rawStatements) {
+        if (/^PRAGMA\s+defer_foreign_keys\s*=/i.test(stmt)) continue;
+        for (const expanded of expandOversizedInsert(stmt, tableColsMap, maxChunkBytes)) {
+            statements.push(expanded);
+        }
+    }
     const chunks = [];
     let current = ['PRAGMA defer_foreign_keys=TRUE;'];
     let currentBytes = Buffer.byteLength(current[0], 'utf8');
     for (const stmt of statements) {
-        if (/^PRAGMA\s+defer_foreign_keys\s*=/i.test(stmt)) continue;
         const stmtBytes = Buffer.byteLength(stmt, 'utf8') + 1;
         if (current.length > 1 && currentBytes + stmtBytes > maxChunkBytes) {
             chunks.push(current.join('\n'));
@@ -107,6 +231,17 @@ function runWrangler(args, capture = false) {
         stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
         shell: process.platform === 'win32'
     });
+}
+
+async function main() {
+if (STAGING_DB_ID === PROD_DB_ID || STAGING_BUCKET === PROD_BUCKET || STAGING_DB_NAME === 'chillin-db') {
+    console.error('[staging-restore] 拒绝执行：目标指向生产环境资源');
+    process.exit(1);
+}
+const backupDir = process.argv.slice(2).find((a) => !a.startsWith('--'));
+if (!backupDir || !fs.existsSync(backupDir)) {
+    console.error('用法：node scripts/staging-restore.mjs <backups/full-dir>');
+    process.exit(1);
 }
 
 const startedAt = new Date().toISOString();
@@ -251,3 +386,11 @@ if (opsUrl && opsSecret) {
 }
 
 if (!ok) process.exit(1);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+    main().catch((err) => {
+        console.error('[staging-restore] 未捕获异常:', err && err.message ? err.message : err);
+        process.exit(1);
+    });
+}

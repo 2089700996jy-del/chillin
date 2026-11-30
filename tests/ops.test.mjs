@@ -9,6 +9,7 @@ import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText } from '../worker
 import { handleInternalOpsEvent, handleOpsApi, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
 import { runHourlyMaintenance } from '../workers/src/maintenance.js';
 import { signOpsPayload } from '../scripts/ops-report.mjs';
+import { buildSqlChunks } from '../scripts/staging-restore.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -302,4 +303,21 @@ sqliteTest('Ops Backup Verify CLI - 未配置上报密钥时本地校验依然�
     } finally {
         await fs.rm(tmpDir, { recursive: true, force: true });
     }
+});
+
+sqliteTest('Ops Staging Restore - 超长 500KB 单行 INSERT 自动拆分为 <=64KB 分片并无损还原', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const sqlite = new DatabaseSync(':memory:');
+    const hugeText = ("A'B".repeat(160000)); // ~480 KB, 含单引号转义
+    const escaped = hugeText.replace(/'/g, "''");
+    const sql = `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, content TEXT);\nINSERT INTO "notes" VALUES(1, 'big', '${escaped}');\n`;
+    const chunks = buildSqlChunks(sql, 64 * 1024);
+    assert.ok(chunks.length >= 8, `expected >= 8 chunks, got ${chunks.length}`);
+    for (const chunk of chunks) {
+        assert.ok(Buffer.byteLength(chunk, 'utf8') <= 64 * 1024 + 512, 'chunk exceeds 64KB');
+        sqlite.exec(chunk);
+    }
+    const row = sqlite.prepare('SELECT id, title, content FROM notes WHERE id = 1').get();
+    assert.equal(row.title, 'big');
+    assert.equal(row.content, hugeText);
 });
