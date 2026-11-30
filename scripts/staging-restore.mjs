@@ -66,7 +66,8 @@ function splitSqlStatements(sqlText) {
 
 export function extractTableColumns(statements) {
     const map = new Map();
-    for (const stmt of statements) {
+    for (const rawStmt of statements) {
+        const stmt = rawStmt.replace(/^(?:\s*--[^\n]*\n)+/, '').trim();
         const m = stmt.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:"([^"]+)"|([A-Za-z0-9_]+))\s*\(([\s\S]+)\)\s*;?$/i);
         if (!m) continue;
         const tableName = m[1] || m[2];
@@ -162,32 +163,66 @@ function sliceSqlStringLiteral(literal, maxChunkBytes = 32 * 1024) {
     return pieces;
 }
 
+function sliceHexBlobLiteral(literal, maxChunkBytes = 24 * 1024) {
+    // literal starts with X' or x' and ends with '
+    const inner = literal.slice(2, -1);
+    const step = Math.max(2, maxChunkBytes - (maxChunkBytes % 2));
+    const pieces = [];
+    for (let i = 0; i < inner.length; i += step) {
+        pieces.push(inner.slice(i, i + step));
+    }
+    return pieces.length ? pieces : [''];
+}
+
 export function expandOversizedInsert(stmt, tableColsMap, maxStmtBytes = 64 * 1024) {
     if (Buffer.byteLength(stmt, 'utf8') <= maxStmtBytes) return [stmt];
-    const m = stmt.match(/^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(?:"([^"]+)"|([A-Za-z0-9_]+))\s+VALUES\s*\(([\s\S]+)\)\s*;?$/i);
+    const clean = stmt.replace(/^(?:\s*--[^\n]*\n)+/, '').trim();
+    const m = clean.match(
+        /^INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(?:"([^"]+)"|([A-Za-z0-9_]+))(?:\s*\(([^)]+)\))?\s+VALUES\s*\(([\s\S]+)\)\s*;?$/i
+    );
     if (!m) return [stmt];
     const tableName = m[1] || m[2];
-    const colNames = tableColsMap.get(tableName);
+    const explicitCols = m[3]
+        ? m[3].split(',').map((c) => c.trim().replace(/^"(.*)"$/, '$1').replace(/""/g, '"'))
+        : null;
+    const colNames = explicitCols || tableColsMap.get(tableName);
     if (!colNames) return [stmt];
 
-    const values = splitTopLevelValues(m[3]);
+    const values = splitTopLevelValues(m[4]);
     if (values.length !== colNames.length) return [stmt];
 
     const updates = [];
     const safeTable = `"${tableName.replace(/"/g, '""')}"`;
     const newValues = values.map((val, idx) => {
-        if (!val.startsWith("'") || !val.endsWith("'") || Buffer.byteLength(val, 'utf8') <= 24 * 1024) {
+        if (Buffer.byteLength(val, 'utf8') <= 24 * 1024) {
             return val;
         }
         const safeCol = `"${colNames[idx].replace(/"/g, '""')}"`;
-        const pieces = sliceSqlStringLiteral(val, 24 * 1024);
-        for (const piece of pieces) {
-            updates.push(`UPDATE ${safeTable} SET ${safeCol} = COALESCE(${safeCol}, '') || ${piece} WHERE rowid = (SELECT MAX(rowid) FROM ${safeTable});`);
+        if (/^[Xx]'[0-9A-Fa-f]*'$/.test(val)) {
+            const pieces = sliceHexBlobLiteral(val, 24 * 1024);
+            for (const hexPiece of pieces) {
+                updates.push(
+                    `UPDATE ${safeTable} SET ${safeCol} = unhex(hex(COALESCE(${safeCol}, X'')) || '${hexPiece}') WHERE rowid = (SELECT MAX(rowid) FROM ${safeTable});`
+                );
+            }
+            return "X''";
         }
-        return "''";
+        if (val.startsWith("'") && val.endsWith("'")) {
+            const pieces = sliceSqlStringLiteral(val, 24 * 1024);
+            for (const piece of pieces) {
+                updates.push(
+                    `UPDATE ${safeTable} SET ${safeCol} = COALESCE(${safeCol}, '') || ${piece} WHERE rowid = (SELECT MAX(rowid) FROM ${safeTable});`
+                );
+            }
+            return "''";
+        }
+        return val;
     });
 
-    const baseInsert = `INSERT INTO ${safeTable} VALUES(${newValues.join(', ')});`;
+    const colsClause = explicitCols
+        ? ` (${explicitCols.map((c) => `"${c.replace(/"/g, '""')}"`).join(', ')})`
+        : '';
+    const baseInsert = `INSERT INTO ${safeTable}${colsClause} VALUES(${newValues.join(', ')});`;
     return [baseInsert, ...updates];
 }
 
