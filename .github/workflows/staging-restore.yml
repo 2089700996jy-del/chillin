@@ -39,6 +39,7 @@ jobs:
         id: export
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 9c684a61de95b2a8e286ab84e28a7819
         run: |
           rm -rf /tmp/chillin-staging-backup
           npm run backup:full -- --no-upload --out /tmp/chillin-staging-backup
@@ -47,6 +48,7 @@ jobs:
         if: steps.export.outcome == 'success'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 9c684a61de95b2a8e286ab84e28a7819
           CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
           OPS_WEBHOOK_SECRET_STAGING: ${{ secrets.OPS_WEBHOOK_SECRET_STAGING }}
         run: node scripts/staging-restore.mjs /tmp/chillin-staging-backup

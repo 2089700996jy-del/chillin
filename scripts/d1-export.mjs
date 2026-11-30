@@ -24,14 +24,21 @@ export function createWrangler(cwd) {
         env.no_proxy = env.no_proxy ? env.no_proxy + ',' + bypass : bypass;
         const command = localBin ? process.execPath : 'npx';
         const commandArgs = localBin ? [bin, ...args] : ['wrangler', ...args];
-        return execFileSync(command, commandArgs, {
-            cwd,
-            env,
-            encoding: 'utf8',
-            maxBuffer: 64 * 1024 * 1024,
-            stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
-            shell: !localBin && process.platform === 'win32'
-        });
+        try {
+            return execFileSync(command, commandArgs, {
+                cwd,
+                env,
+                encoding: 'utf8',
+                maxBuffer: 64 * 1024 * 1024,
+                stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+                shell: !localBin && process.platform === 'win32'
+            });
+        } catch (err) {
+            if (capture && err && err.stderr) {
+                console.error(String(err.stderr).trim());
+            }
+            throw err;
+        }
     };
 }
 
