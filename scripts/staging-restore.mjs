@@ -33,6 +33,68 @@ if (!backupDir || !fs.existsSync(backupDir)) {
     process.exit(1);
 }
 
+function splitSqlStatements(sqlText) {
+    const statements = [];
+    let current = '';
+    let inSingleQuote = false;
+    let inLineComment = false;
+    for (let i = 0; i < sqlText.length; i++) {
+        const ch = sqlText[i];
+        const next = sqlText[i + 1];
+        if (inLineComment) {
+            current += ch;
+            if (ch === '\n') inLineComment = false;
+            continue;
+        }
+        if (!inSingleQuote && ch === '-' && next === '-') {
+            inLineComment = true;
+            current += ch;
+            continue;
+        }
+        if (ch === "'") {
+            current += ch;
+            if (inSingleQuote && next === "'") {
+                current += next;
+                i += 1;
+            } else {
+                inSingleQuote = !inSingleQuote;
+            }
+            continue;
+        }
+        if (!inSingleQuote && ch === ';') {
+            const stmt = current.trim();
+            if (stmt) statements.push(stmt + ';');
+            current = '';
+            continue;
+        }
+        current += ch;
+    }
+    const tail = current.trim();
+    if (tail) statements.push(tail.endsWith(';') ? tail : tail + ';');
+    return statements;
+}
+
+function buildSqlChunks(sqlText, maxChunkBytes = 256 * 1024) {
+    const statements = splitSqlStatements(sqlText);
+    const chunks = [];
+    let current = ['PRAGMA defer_foreign_keys=TRUE;'];
+    let currentBytes = Buffer.byteLength(current[0], 'utf8');
+    for (const stmt of statements) {
+        if (/^PRAGMA\s+defer_foreign_keys\s*=/i.test(stmt)) continue;
+        const stmtBytes = Buffer.byteLength(stmt, 'utf8') + 1;
+        if (current.length > 1 && currentBytes + stmtBytes > maxChunkBytes) {
+            chunks.push(current.join('\n'));
+            current = ['PRAGMA defer_foreign_keys=TRUE;', stmt];
+            currentBytes = Buffer.byteLength(current[0], 'utf8') + stmtBytes;
+        } else {
+            current.push(stmt);
+            currentBytes += stmtBytes;
+        }
+    }
+    if (current.length > 1) chunks.push(current.join('\n'));
+    return chunks;
+}
+
 function runWrangler(args, capture = false) {
     const env = { ...process.env };
     const bypass = '.r2.cloudflarestorage.com,cloudflarestorage.com';
@@ -95,12 +157,16 @@ try {
     const d1File = safeResolve(backupRoot, manifest.d1.file);
     const rawSql = fs.readFileSync(d1File);
     const sqlText = /\.gz$/i.test(d1File) ? zlib.gunzipSync(rawSql).toString('utf8') : rawSql.toString('utf8');
-    const sqlPath = path.join(tmpDir, 'staging-restore.sql');
-    fs.writeFileSync(sqlPath, sqlText, 'utf8');
+    const chunks = buildSqlChunks(sqlText);
 
     const stagingWrangler = (args, capture = false) => runWrangler([...args, '--config', stagingConfigPath], capture);
     await resetD1Database(stagingWrangler, 'DB', '--remote');
-    stagingWrangler(['d1', 'execute', 'DB', '--remote', '--file', sqlPath]);
+    for (let idx = 0; idx < chunks.length; idx++) {
+        const chunkPath = path.join(tmpDir, `staging-restore-${idx}.sql`);
+        fs.writeFileSync(chunkPath, chunks[idx], 'utf8');
+        console.log(`[staging-restore] 导入 D1 分片 ${idx + 1}/${chunks.length} (${(Buffer.byteLength(chunks[idx], 'utf8') / 1024).toFixed(1)} KB)`);
+        stagingWrangler(['d1', 'execute', 'DB', '--remote', '--file', chunkPath]);
+    }
 
     const probeOut = stagingWrangler([
         'd1', 'execute', 'DB', '--remote', '--json',
