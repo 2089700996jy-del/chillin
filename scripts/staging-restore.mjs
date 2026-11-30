@@ -11,7 +11,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { assertSafeR2Key, readManifest, safeResolve, verifyBackup } from './backup-kit.mjs';
-import { resetD1Database } from './d1-export.mjs';
+import { queryD1Json } from './d1-export.mjs';
 import { sendOpsEvent } from './ops-report.mjs';
 
 const PROD_DB_ID = '59ad83a1-35f2-4e8c-b181-14d064627f1b';
@@ -160,7 +160,27 @@ try {
     const chunks = buildSqlChunks(sqlText);
 
     const stagingWrangler = (args, capture = false) => runWrangler([...args, '--config', stagingConfigPath], capture);
-    await resetD1Database(stagingWrangler, 'DB', '--remote');
+
+    // 清空 Staging D1：必须先 DROP memory_fts 虚表（SQLite 会自动清理 memory_fts_* 影子表，
+    // 直接 DROP memory_fts_config 会触发 SQLITE_ERROR: table memory_fts_config may not be dropped）
+    const existingTables = queryD1Json(
+        stagingWrangler,
+        'DB',
+        '--remote',
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name"
+    ).map((r) => String(r.name || '')).filter(Boolean);
+    const virtualTables = existingTables.filter((n) => n === 'memory_fts');
+    const normalTables = existingTables.filter((n) => n !== 'memory_fts' && !n.startsWith('memory_fts_'));
+    const dropOrder = [...virtualTables, ...normalTables];
+    if (dropOrder.length) {
+        const resetPath = path.join(tmpDir, 'staging-reset.sql');
+        const resetSql = 'PRAGMA foreign_keys=OFF;\n'
+            + dropOrder.map((n) => `DROP TABLE IF EXISTS "${n.replace(/"/g, '""')}";`).join('\n')
+            + '\n';
+        fs.writeFileSync(resetPath, resetSql, 'utf8');
+        stagingWrangler(['d1', 'execute', 'DB', '--remote', '--file', resetPath, '--yes']);
+    }
+
     for (let idx = 0; idx < chunks.length; idx++) {
         const chunkPath = path.join(tmpDir, `staging-restore-${idx}.sql`);
         fs.writeFileSync(chunkPath, chunks[idx], 'utf8');
