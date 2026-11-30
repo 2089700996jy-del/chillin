@@ -9,7 +9,7 @@
  *   5. 白天随时问随时秒回，附带 30 分钟轻量级缓存。
  */
 
-import { sendClawText } from './bot-claw.js';
+import { sendProactiveClawText } from './bot-claw.js';
 import { listProfile, saveChatTurn } from './bot-memory.js';
 
 let cachedJwt = null;
@@ -395,17 +395,20 @@ export async function runMorningWeatherCare(env, db, fetchImpl = fetch, options 
 
         const msg = formatWeatherMessage(city, a, true);
         try {
-            await sendClawText({
-                token: acct.bot_token,
-                baseurl: acct.baseurl,
-                botId: acct.ilink_bot_id,
-                toUserId: acct.ilink_user_id,
-                contextToken: acct.last_context_token || '',
+            await sendProactiveClawText({
+                db,
+                account: acct,
                 text: msg,
-                fetchImpl: fetcher
+                fetchImpl: fetcher,
+                source: 'weather'
             });
-            await saveChatTurn(db, acct.user_id, 'assistant', msg);
+            // 先落 notified=1 保证幂等不重复发信，再安全记入对话记忆
             await db.prepare('UPDATE bot_weather_daily SET notified = 1 WHERE user_id = ?1 AND date = ?2').bind(acct.user_id, today).run();
+            try {
+                await saveChatTurn(db, acct.user_id, 'assistant', msg);
+            } catch (turnErr) {
+                console.error('[weather] 写入对话记忆失败 user=' + acct.user_id + ': ' + (turnErr && turnErr.message));
+            }
             summary.notified++;
             console.log(`[weather] 8:00 已向 user=${acct.user_id} 发送天气关怀晨报`);
         } catch (err) {

@@ -782,14 +782,14 @@ export async function runReminderChecks(env, db, fetchImpl = fetch, options = {}
             : reminderBatchFiredText(claimed);
         try {
             const send = await loadSender();
-            await send({
-                token: account.bot_token,
-                baseurl: account.baseurl,
-                botId: account.ilink_bot_id,
-                toUserId: account.ilink_user_id,
-                contextToken: account.last_context_token || '',
+            const { sendProactiveClawText } = await import('./bot-claw.js');
+            await sendProactiveClawText({
+                db,
+                account,
                 text: firedText,
-                fetchImpl
+                fetchImpl,
+                sender: send,
+                source: 'reminder'
             });
             summary.sent += claimed.length;
             await saveTurnSafe(db, userId, firedText);
@@ -862,14 +862,14 @@ export async function runReminderChecks(env, db, fetchImpl = fetch, options = {}
             : reminderBatchAskText(claimed.map((c) => c.row));
         try {
             const send = await loadSender();
-            await send({
-                token: account.bot_token,
-                baseurl: account.baseurl,
-                botId: account.ilink_bot_id,
-                toUserId: account.ilink_user_id,
-                contextToken: account.last_context_token || '',
+            const { sendProactiveClawText } = await import('./bot-claw.js');
+            await sendProactiveClawText({
+                db,
+                account,
                 text: askText,
-                fetchImpl
+                fetchImpl,
+                sender: send,
+                source: 'reminder-followup'
             });
             for (const { row } of claimed) {
                 await db.prepare("UPDATE bot_reminders SET follow_up_status = 'sent', follow_up_sent = 1, follow_up_retry_at_ms = 0, updated_at = datetime('now', '+8 hours') WHERE id = ?1 AND status = 'fired'")

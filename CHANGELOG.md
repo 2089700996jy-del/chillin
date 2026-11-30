@@ -1,12 +1,15 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-11-27T02:26:14.485Z · 提交数：574
+> 生成时间：2026-11-30T03:26:55.665Z · 提交数：577
 
 ## 2026-11-27
 
 ### 🐛 缺陷修复
 
+- **backup**: add D1 SQL preflight, persist-to support, and _cf_* export filter
+- support --persist-to in restore scripts and reader tabindex
+- **reader**: hide delete behind long-press and remove top-right resplit button (v2.5.287)
 - **ui**: align sync-status breathing dot vertically with nav-right icons (v2.5.283)
 
 ## 2026-11-26

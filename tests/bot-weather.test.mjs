@@ -499,3 +499,64 @@ test('maybeWeatherAnswer 内存缓存的过期时间不得跨越当日午夜（�
     assert.match(reply, /【福州天气】今天晴/);
 });
 
+integration('Adversarial: 过期 context_token 导致推送失败时自动剥离重发并清理旧凭据；双失败写 [push:weather] 且不被轮询擦除', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1);
+    await db.prepare(
+        "INSERT INTO bot_claw_accounts (user_id, status, bot_token, baseurl, ilink_bot_id, ilink_user_id, cursor, bound_at_ms, is_deleted, outreach_enabled, last_context_token) VALUES (1, 'bound', 'token', 'https://ilink', 'bot', 'user', '', 0, 0, 1, 'stale-ctx-token')"
+    ).run();
+
+    const sentTokens = [];
+    const env = mockWeatherEnv({ DB: db });
+    const fallbackFetcher = async (url, init) => {
+        const u = String(url);
+        if (u.includes('/geo/v2/city/lookup')) {
+            return new Response(JSON.stringify({ code: '200', location: [{ id: '101230101', name: '福州' }] }));
+        }
+        if (u.includes('/weather/24h')) {
+            return new Response(JSON.stringify({
+                code: '200',
+                hourly: [{ fxTime: '2026-11-30T08:00+08:00', temp: '11', precip: '0', text: '晴' }, { fxTime: '2026-11-30T14:00+08:00', temp: '23', precip: '0', text: '晴' }]
+            }));
+        }
+        if (u.includes('/weather/3d')) {
+            return new Response(JSON.stringify({ code: '200', daily: [{ fxDate: '2026-11-30', tempMax: '23', tempMin: '11', textDay: '晴', uvIndex: '2' }] }));
+        }
+        if (u.includes('/warning/now')) return new Response(JSON.stringify({ code: '200', warning: [] }));
+        if (u.includes('/indices/1d')) return new Response(JSON.stringify({ code: '200', daily: [{ type: '5', level: '2', category: '弱' }] }));
+        if (u.includes('/ilink/bot/sendmessage')) {
+            const body = JSON.parse(init.body);
+            const tok = body.msg.context_token;
+            sentTokens.push(tok);
+            if (tok) return new Response(JSON.stringify({ ret: -1, errmsg: 'context_token expired' }));
+            return new Response(JSON.stringify({ ret: 0 }));
+        }
+        return new Response(JSON.stringify({ code: '404' }), { status: 404 });
+    };
+
+    const res1 = await runMorningWeatherCare(env, db, fallbackFetcher, { nowMs: Date.parse('2026-11-30T08:00:00+08:00') });
+    assert.equal(res1.notified, 1, '剥离过期 context_token 重试成功后必须成功送达');
+    assert.deepEqual(sentTokens, ['stale-ctx-token', ''], '应先带旧 token、失败后自动剥离重试');
+
+    const acctAfterFallback = await db.prepare('SELECT last_context_token, last_error FROM bot_claw_accounts WHERE user_id = 1').first();
+    assert.equal(acctAfterFallback.last_context_token, '', '过期 context_token 必须被清空');
+    assert.equal(acctAfterFallback.last_error, '', '降级成功后 last_error 应保持为空');
+
+    // 2) 若剥离后依然全部失败：必须记录 [push:weather] 错误，且不被 markAccountSuccess(轮询成功) 擦掉
+    const { markAccountSuccess } = await import('../workers/src/bot-claw.js');
+    const failFetcher = async (url, init) => {
+        if (String(url).includes('/ilink/bot/sendmessage')) {
+            return new Response(JSON.stringify({ ret: -2, errmsg: 'session dead' }));
+        }
+        return fallbackFetcher(url, init);
+    };
+    const res2 = await runMorningWeatherCare(env, db, failFetcher, { nowMs: Date.parse('2026-12-01T08:00:00+08:00') });
+    assert.equal(res2.failed, 1);
+    const acctFailed = await db.prepare('SELECT id, last_error FROM bot_claw_accounts WHERE user_id = 1').first();
+    assert.match(acctFailed.last_error, /^\[push:weather\] sendmessage ret=-2/, '推送失败原因必须持久化到 last_error');
+
+    await markAccountSuccess(db, acctFailed.id);
+    const acctAfterPoll = await db.prepare('SELECT last_error FROM bot_claw_accounts WHERE id = ?1').bind(acctFailed.id).first();
+    assert.match(acctAfterPoll.last_error, /^\[push:weather\]/, '轮询成功不得擦除未解决的 [push:...] 失败记录');
+});
+

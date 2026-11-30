@@ -155,6 +155,65 @@ export async function sendClawText(options) {
     if (data && data.ret != null && Number(data.ret) !== 0) throw new Error('sendmessage ret=' + data.ret + (data.errmsg ? ' ' + data.errmsg : ''));
     return true;
 }
+
+/**
+ * 主动推送微信消息（天气晨报、定时提醒、主动关怀共用）：
+ * 1) 优先携带 account.last_context_token；若失败且原 token 非空，自动剥离过期 token 重试一次并清理失效凭据；
+ * 2) 成功时清理历史 [push] 错误；最终失败时把错误写入 bot_claw_accounts.last_error（以 [push] 开头，不被轮询覆盖）。
+ */
+export async function sendProactiveClawText({ db = null, account, text, fetchImpl = fetch, sender = sendClawText, source = 'proactive' } = {}) {
+    if (!account) throw new Error('missing claw account');
+    const baseOpts = {
+        token: account.bot_token,
+        baseurl: account.baseurl,
+        botId: account.ilink_bot_id,
+        toUserId: account.ilink_user_id,
+        text,
+        fetchImpl
+    };
+    const updateAccount = async (sql, params) => {
+        if (!db || (!account.id && !account.user_id)) return;
+        try {
+            await db.prepare(sql).bind(...params).run();
+        } catch (_) { /* audit-ignore: intentional-fallback 状态回写失败不得掩盖或阻断主推送结果 */ }
+    };
+    const whereClause = account.id ? 'id = ?2' : "user_id = ?2 AND is_deleted = 0 AND status = 'bound'";
+    const whereVal = account.id || account.user_id;
+
+    const oldCtx = String(account.last_context_token || '').trim();
+    try {
+        await sender({ ...baseOpts, contextToken: oldCtx });
+        if (String(account.last_error || '').startsWith('[push')) {
+            await updateAccount(`UPDATE bot_claw_accounts SET last_error = ?1, updated_at = datetime('now', '+8 hours') WHERE ${whereClause}`, ['', whereVal]);
+        }
+        return true;
+    } catch (firstErr) {
+        if (oldCtx) {
+            try {
+                await sender({ ...baseOpts, contextToken: '' });
+                account.last_context_token = '';
+                await updateAccount(
+                    `UPDATE bot_claw_accounts SET last_context_token = '', last_error = ?1, updated_at = datetime('now', '+8 hours') WHERE ${whereClause}`,
+                    ['', whereVal]
+                );
+                return true;
+            } catch (fallbackErr) {
+                const msg = `[push:${source}] ${String((fallbackErr && fallbackErr.message) || fallbackErr || 'send failed')}`.slice(0, 200);
+                await updateAccount(
+                    `UPDATE bot_claw_accounts SET last_error = ?1, updated_at = datetime('now', '+8 hours') WHERE ${whereClause}`,
+                    [msg, whereVal]
+                );
+                throw fallbackErr;
+            }
+        }
+        const msg = `[push:${source}] ${String((firstErr && firstErr.message) || firstErr || 'send failed')}`.slice(0, 200);
+        await updateAccount(
+            `UPDATE bot_claw_accounts SET last_error = ?1, updated_at = datetime('now', '+8 hours') WHERE ${whereClause}`,
+            [msg, whereVal]
+        );
+        throw firstErr;
+    }
+}
 // ─────────────────────────── 报文解析与收件箱 ───────────────────────────
 /** 取纯文本：item_list 里 type=1 的 text_item（多条拼接） */
 export function extractClawText(msg) {
@@ -389,7 +448,8 @@ export async function markAccountError(db, id, message) {
 }
 
 export async function markAccountSuccess(db, id) {
-    await db.prepare("UPDATE bot_claw_accounts SET last_error = '', last_poll_at = datetime('now', '+8 hours') WHERE id = ?1")
+    // 保留主动推送失败标记 [push...]，避免 1 分钟后长轮询成功把未感知的推送失败原因擦掉
+    await db.prepare("UPDATE bot_claw_accounts SET last_error = CASE WHEN last_error LIKE '[push%' THEN last_error ELSE '' END, last_poll_at = datetime('now', '+8 hours') WHERE id = ?1")
         .bind(id).run();
 }
 

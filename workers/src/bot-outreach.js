@@ -24,7 +24,7 @@
  * 但永不进日志——日志只记 user_id、ref 与错误信息。
  */
 
-import { sendClawText } from './bot-claw.js';
+import { sendProactiveClawText } from './bot-claw.js';
 import { callCustomLlmWithMessages, moderateText } from './llm.js';
 import { jsonResponse, readJsonCapped } from './security.js';
 import { buildThreadCandidates } from './insights.js';
@@ -429,14 +429,12 @@ async function runOneAccount(env, db, account, fetchImpl, nowMs, random) {
     }
 
     try {
-        await sendClawText({
-            token: account.bot_token,
-            baseurl: account.baseurl,
-            botId: account.ilink_bot_id,
-            toUserId: account.ilink_user_id,
-            contextToken: account.last_context_token || '',
+        await sendProactiveClawText({
+            db,
+            account,
             text,
-            fetchImpl
+            fetchImpl,
+            source: 'outreach'
         });
         await recordAttempt(db, account, 'sent', candidate, text, '');
         await saveOutreachTurnSafe(db, account.user_id, text, candidate);
