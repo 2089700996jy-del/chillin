@@ -1,0 +1,167 @@
+#!/usr/bin/env node
+/**
+ * 隔离 Staging 环境真实恢复与验活脚本。
+ * 严格限定目标为 chillin-db-staging (D1) 与 chillin-media-staging (R2)，
+ * 绝不触碰生产 chillin-db / chillin-media。
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { assertSafeR2Key, readManifest, safeResolve, verifyBackup } from './backup-kit.mjs';
+import { resetD1Database } from './d1-export.mjs';
+import { sendOpsEvent } from './ops-report.mjs';
+
+const PROD_DB_ID = '59ad83a1-35f2-4e8c-b181-14d064627f1b';
+const PROD_BUCKET = 'chillin-media';
+
+const STAGING_DB_NAME = process.env.CHILLIN_STAGING_D1_NAME || 'chillin-db-staging';
+const STAGING_DB_ID = process.env.CHILLIN_STAGING_D1_ID || 'd3e76cf6-e00b-4761-bcc5-0ebb9711ff72';
+const STAGING_BUCKET = process.env.CHILLIN_STAGING_R2_BUCKET || 'chillin-media-staging';
+
+if (STAGING_DB_ID === PROD_DB_ID || STAGING_BUCKET === PROD_BUCKET || STAGING_DB_NAME === 'chillin-db') {
+    console.error('[staging-restore] 拒绝执行：目标指向生产环境资源');
+    process.exit(1);
+}
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const backupDir = process.argv.slice(2).find((a) => !a.startsWith('--'));
+if (!backupDir || !fs.existsSync(backupDir)) {
+    console.error('用法：node scripts/staging-restore.mjs <backups/full-dir>');
+    process.exit(1);
+}
+
+function runWrangler(args, capture = false) {
+    const env = { ...process.env };
+    const bypass = '.r2.cloudflarestorage.com,cloudflarestorage.com';
+    env.NO_PROXY = env.NO_PROXY ? env.NO_PROXY + ',' + bypass : bypass;
+    env.no_proxy = env.no_proxy ? env.no_proxy + ',' + bypass : bypass;
+    return execFileSync('npx', ['wrangler', ...args], {
+        cwd: root,
+        env,
+        encoding: capture ? 'utf8' : undefined,
+        stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+        shell: process.platform === 'win32'
+    });
+}
+
+const startedAt = new Date().toISOString();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chillin-staging-restore-'));
+const stagingConfigPath = path.join(tmpDir, 'wrangler.staging.toml');
+
+let ok = false;
+let summary = '';
+let manifest = {};
+let checkStats = {};
+
+try {
+    manifest = await readManifest(backupDir);
+    const check = await verifyBackup(backupDir, { strict: true });
+    checkStats = check.stats || {};
+    if (!check.ok) {
+        throw new Error('备份校验失败: ' + (check.errors || []).slice(0, 3).join('; '));
+    }
+
+    fs.writeFileSync(stagingConfigPath, [
+        'name = "chillin-staging-restore"',
+        'compatibility_date = "2026-10-01"',
+        '',
+        '[[d1_databases]]',
+        'binding = "DB"',
+        `database_name = "${STAGING_DB_NAME}"`,
+        `database_id = "${STAGING_DB_ID}"`,
+        '',
+        '[[r2_buckets]]',
+        'binding = "MEDIA"',
+        `bucket_name = "${STAGING_BUCKET}"`,
+        ''
+    ].join('\n'), 'utf8');
+
+    const backupRoot = check.root;
+    const r2Objects = ((manifest.r2 && manifest.r2.objects) || []).filter((r) => (r.status || 'ok') === 'ok');
+    for (const item of r2Objects) {
+        const key = assertSafeR2Key(item.key);
+        const file = safeResolve(backupRoot, item.path || ('r2/' + key));
+        runWrangler([
+            'r2', 'object', 'put', `${STAGING_BUCKET}/${key}`,
+            '--file', file,
+            '--content-type', item.mime || 'application/octet-stream',
+            '--remote'
+        ]);
+    }
+
+    const d1File = safeResolve(backupRoot, manifest.d1.file);
+    const rawSql = fs.readFileSync(d1File);
+    const sqlText = /\.gz$/i.test(d1File) ? zlib.gunzipSync(rawSql).toString('utf8') : rawSql.toString('utf8');
+    const sqlPath = path.join(tmpDir, 'staging-restore.sql');
+    fs.writeFileSync(sqlPath, sqlText, 'utf8');
+
+    const stagingWrangler = (args, capture = false) => runWrangler([...args, '--config', stagingConfigPath], capture);
+    await resetD1Database(stagingWrangler, 'DB', '--remote');
+    stagingWrangler(['d1', 'execute', 'DB', '--remote', '--file', sqlPath]);
+
+    const probeOut = stagingWrangler([
+        'd1', 'execute', 'DB', '--remote', '--json',
+        '--command', 'SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM notes) AS notes, (SELECT COUNT(*) FROM weeklies) AS weeklies;'
+    ], true);
+
+    let countsText = '';
+    try {
+        const parsed = JSON.parse(probeOut);
+        const row = parsed && parsed[0] && parsed[0].results && parsed[0].results[0];
+        if (row) countsText = `users=${row.users}, notes=${row.notes}, weeklies=${row.weeklies}`;
+    } catch { /* ignore JSON parse fallback */ }
+
+    ok = true;
+    summary = `Staging 真实恢复验证通过 (R2=${r2Objects.length} 个${countsText ? `, ${countsText}` : ''})`;
+    console.log('[staging-restore] ' + summary);
+} catch (err) {
+    ok = false;
+    summary = err && err.message ? err.message : String(err);
+    console.error('[staging-restore] 失败:', summary);
+} finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+const opsUrl = (process.env.CHILLIN_OPS_EVENTS_URL || '').trim();
+const opsSecret = (process.env.OPS_WEBHOOK_SECRET_STAGING || '').trim();
+if (opsUrl && opsSecret) {
+    try {
+        await sendOpsEvent({
+            url: opsUrl,
+            secret: opsSecret,
+            keyId: 'staging',
+            payload: {
+                eventType: 'staging.restore.completed',
+                repository: process.env.GITHUB_REPOSITORY || '2089700996jy-del/chillin',
+                workflow: process.env.GITHUB_WORKFLOW || 'Staging Restore',
+                runId: process.env.GITHUB_RUN_ID || '',
+                runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1) || 1,
+                backupId: path.basename(path.resolve(backupDir)),
+                backupCreatedAt: manifest.createdAt || null,
+                appVersion: manifest.appVersion || null,
+                chillinSha: manifest.gitSha || (process.env.GITHUB_SHA || null),
+                conclusion: ok ? 'success' : 'failure',
+                d1Ok: ok,
+                r2Objects: Number(checkStats.r2Objects || 0),
+                r2Verified: Number(checkStats.r2Verified || 0),
+                r2Bytes: Number(checkStats.r2Bytes || 0),
+                sha256Ok: ok,
+                isComplete: ok,
+                startedAt,
+                completedAt: new Date().toISOString(),
+                runUrl: (process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID)
+                    ? `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
+                    : '',
+                summary
+            }
+        });
+        console.log('[staging-restore] 已上报运维事件');
+    } catch (reportErr) {
+        console.error('[staging-restore] 上报运维事件失败:', reportErr && reportErr.message ? reportErr.message : reportErr);
+    }
+}
+
+if (!ok) process.exit(1);

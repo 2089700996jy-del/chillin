@@ -1,0 +1,69 @@
+name: Backup Verify
+
+# 每周一自动拉取真实生产全量备份并逐文件校验 SHA-256，只向运维面板上报摘要；
+# 校验完成后立即删除临时备份目录，绝不上传为 GitHub Artifact。
+on:
+  schedule:
+    - cron: '30 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Record start time
+        id: meta
+        run: echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Export full backup to ephemeral runner temp dir
+        id: export
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          rm -rf /tmp/chillin-backup-verify
+          npm run backup:full -- --no-upload --out /tmp/chillin-backup-verify
+
+      - name: Verify backup integrity & report summary to ops
+        id: verify
+        if: steps.export.outcome == 'success'
+        env:
+          CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
+          OPS_WEBHOOK_SECRET_BACKUP: ${{ secrets.OPS_WEBHOOK_SECRET_BACKUP }}
+        run: node scripts/verify-backup.mjs /tmp/chillin-backup-verify --report-to-ops
+
+      - name: Report export failure to ops (if backup export failed)
+        if: steps.export.outcome != 'success'
+        env:
+          CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
+          CHILLIN_OPS_WEBHOOK_SECRET: ${{ secrets.OPS_WEBHOOK_SECRET_BACKUP }}
+        run: |
+          node scripts/ops-report.mjs \
+            --event-type backup.verify.completed \
+            --key-id backup \
+            --conclusion failure \
+            --started-at "${{ steps.meta.outputs.started_at }}" \
+            --summary "定时真实备份导出失败: ${{ steps.export.outcome }}"
+
+      - name: Wipe ephemeral backup files
+        if: always()
+        run: rm -rf /tmp/chillin-backup-verify
