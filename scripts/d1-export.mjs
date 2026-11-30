@@ -34,8 +34,9 @@ export function createWrangler(cwd) {
                 shell: !localBin && process.platform === 'win32'
             });
         } catch (err) {
-            if (capture && err && err.stderr) {
-                console.error(String(err.stderr).trim());
+            if (capture && err) {
+                if (err.stdout) console.error(String(err.stdout).trim());
+                if (err.stderr) console.error(String(err.stderr).trim());
             }
             throw err;
         }
