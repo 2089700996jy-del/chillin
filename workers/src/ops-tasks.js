@@ -71,6 +71,7 @@ export async function recordTaskOutcome(db, env, outcome) {
     const ok = outcome.ok !== false;
     const partialFailure = Boolean(outcome.partialFailure);
     const hasFailure = !ok || partialFailure;
+    const skipped = Boolean(outcome.skipped) && !hasFailure;
     const hasWork = Boolean(outcome.hasWork);
     const processedCount = Math.max(0, Number(outcome.processedCount || 0));
     const failedCount = Math.max(0, Number(outcome.failedCount || 0));
@@ -94,11 +95,13 @@ export async function recordTaskOutcome(db, env, outcome) {
     const recovered = !hasFailure && prevConsecutive > 0;
 
     // 关键：正常空轮询且未到 15 分钟心跳点时，不写 D1
-    if (!hasFailure && !hasWork && !recovered && !heartbeatDue) {
+    if (!outcome.forceStateUpdate && !hasFailure && !hasWork && !recovered && !heartbeatDue) {
         return { writtenState: false, writtenRun: false };
     }
 
-    const nextStatus = !ok ? 'failed' : (partialFailure ? 'degraded' : 'ok');
+    const nextStatus = !ok
+        ? 'failed'
+        : (partialFailure ? 'degraded' : (skipped ? (outcome.skipReason === 'disabled' ? 'disabled' : 'skipped') : 'ok'));
     const nextConsecutive = hasFailure ? prevConsecutive + 1 : 0;
     const nextHeartbeatAt = heartbeatDue || hasFailure || hasWork || recovered ? nowIso : (prev ? prev.last_heartbeat_at : nowIso);
     const nextSuccessAt = !hasFailure ? nowIso : (prev ? prev.last_success_at : null);

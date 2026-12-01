@@ -515,7 +515,7 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
         const runtime = getRuntimeMetadata(env, appVersion);
 
         const [tasksRes, runsRes, eventsRes, qaRes, deployRes, checksRes] = await Promise.all([
-            db.prepare('SELECT * FROM ops_task_state ORDER BY task_group ASC, task_key ASC').all(),
+            db.prepare("SELECT * FROM ops_task_state WHERE task_group != 'lock' ORDER BY task_group ASC, task_key ASC").all(),
             db.prepare("SELECT * FROM ops_task_runs WHERE run_kind != 'heartbeat' ORDER BY id DESC LIMIT 30").all(),
             db.prepare('SELECT * FROM ops_events ORDER BY CASE WHEN resolved_at IS NULL THEN 0 ELSE 1 END, last_seen_at DESC LIMIT 30').all(),
             db.prepare('SELECT * FROM ops_qa_runs ORDER BY updated_at DESC, id DESC LIMIT 15').all(),

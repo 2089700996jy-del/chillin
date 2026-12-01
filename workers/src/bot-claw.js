@@ -35,6 +35,44 @@ const REPLAY_SLACK_MS = 60 * 1000;
 /** 瞬时错误（iLink 520 之类）后的退避：不能因为一次失败丢掉整分钟的收信窗口 */
 const POLL_ERROR_BACKOFF_MS = 1000;
 const POLL_ERROR_BACKOFF_MAX_MS = 5000;
+const DEFAULT_STATUS_REFRESH_MS = 5 * 60 * 1000;
+
+function parseEast8Ms(ts) {
+    if (!ts) return 0;
+    const s = String(ts).trim();
+    const iso = s.includes('T') ? s : s.replace(' ', 'T') + '+08:00';
+    const ms = Date.parse(iso);
+    return Number.isFinite(ms) ? ms : 0;
+}
+
+async function tryAcquirePollLock(db, accountId, nowMs, ttlMs) {
+    const taskKey = `claw_poll_lock:${accountId}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresIso = new Date(nowMs + ttlMs).toISOString();
+    try {
+        const res = await db.prepare(`
+            INSERT INTO ops_task_state (task_key, task_group, display_name, status, last_run_at, updated_at)
+            VALUES (?1, 'lock', 'ClawBot Poll Lock', 'locked', ?2, ?3)
+            ON CONFLICT(task_key) DO UPDATE SET
+                last_run_at = excluded.last_run_at,
+                updated_at = excluded.updated_at
+            WHERE ops_task_state.last_run_at IS NULL OR ops_task_state.last_run_at <= ?3
+        `).bind(taskKey, expiresIso, nowIso).run();
+        if (Number((res && res.meta && res.meta.changes) || 0) === 1) return { taskKey, expiresIso };
+        return null;
+    } catch {
+        // 裁剪测试库缺少 ops_task_state 时不阻断轮询
+        return { taskKey: null, expiresIso: '' };
+    }
+}
+
+async function releasePollLock(db, lock) {
+    if (!db || !lock || !lock.taskKey) return;
+    try {
+        await db.prepare('DELETE FROM ops_task_state WHERE task_key = ?1 AND last_run_at = ?2')
+            .bind(lock.taskKey, lock.expiresIso).run();
+    } catch { /* ignore */ }
+}
 /** 等一会儿再拉；单测可把退避压到几毫秒 */
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // ─────────────────────────── 传输层 ───────────────────────────
@@ -582,17 +620,26 @@ export async function handleClawApi(request, env, url, db, userId) {
  * 返回并推送。只要调用期间一直有在途长轮询，用户感知延迟就只剩「在途请求返回 + 回复
  * 往返」，而不是「等下一次 cron」。至少执行一轮，保证预算为 0 时也收一次信。
  */
-async function pollAccountUntilDeadline(env, db, account, fetchImpl, accountDeadline, errorBackoffMs, defer) {
+async function pollAccountUntilDeadline(env, db, account, fetchImpl, accountDeadline, errorBackoffMs, defer, options = {}) {
     const token = String(account.bot_token || '');
-    if (!token) return;
+    if (!token) return { polls: 0 };
     const userId = Number(account.user_id);
     const boundAt = Number(account.bound_at_ms) || 0;
     let cursor = String(account.cursor || '');
     let polls = 0;
     let consecutiveErrors = 0;
     let successMarked = false;
+    let lastReportedError = null;
     let stalledCursor = null;
     let stalledCount = 0;
+
+    const nowMs = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now();
+    const refreshMin = env && env.CLAW_STATUS_REFRESH_MINUTES !== undefined ? Number(env.CLAW_STATUS_REFRESH_MINUTES) : NaN;
+    const statusRefreshMs = Number.isFinite(refreshMin) && refreshMin >= 0 ? refreshMin * 60 * 1000 : DEFAULT_STATUS_REFRESH_MS;
+    const prevError = String(account.last_error || '');
+    const hasNonPushError = Boolean(prevError && !prevError.startsWith('[push'));
+    const lastPollMs = parseEast8Ms(account.last_poll_at);
+    const statusRefreshDue = hasNonPushError || !lastPollMs || (nowMs - lastPollMs >= statusRefreshMs);
 
     // 每次开始轮询该账号时，若有上一轮残留的待处理消息，立即触发后台消费
     if (typeof defer === 'function') {
@@ -621,8 +668,12 @@ async function pollAccountUntilDeadline(env, db, account, fetchImpl, accountDead
             // 瞬时错误（iLink 520 之类）绝不能丢掉整分钟的收信窗口：记一笔、退避一下，就在本次
             // deadline 内接着拉——否则用户那条消息要干等到下一个整分的 cron 才有人来取。
             consecutiveErrors++;
-            console.error('[bot-claw] 拉取失败第 ' + consecutiveErrors + ' 次 id=' + account.id + ': ' + (err && err.message));
-            await markAccountError(db, account.id, err && err.message);
+            const errMsg = (err && err.message) ? String(err.message) : String(err || 'poll_error');
+            console.error('[bot-claw] 拉取失败第 ' + consecutiveErrors + ' 次 id=' + account.id + ': ' + errMsg);
+            if (errMsg !== lastReportedError) {
+                await markAccountError(db, account.id, errMsg);
+                lastReportedError = errMsg;
+            }
             const remaining = accountDeadline - Date.now();
             if (remaining <= 0) break;
             await sleep(Math.min(
@@ -636,9 +687,11 @@ async function pollAccountUntilDeadline(env, db, account, fetchImpl, accountDead
             await markAccountError(db, account.id, 'ret=' + updates.ret + ' errcode=' + updates.errcode);
             return;
         }
-        // 本轮第一次成功就擦掉旧错误、刷新 last_poll_at；后续轮次不再重复写
+        // 仅在有错误需清除或达到状态刷新间隔时写 last_poll_at，避免空轮询每分钟写 D1
         if (!successMarked) {
-            await markAccountSuccess(db, account.id);
+            if (statusRefreshDue) {
+                await markAccountSuccess(db, account.id);
+            }
             successMarked = true;
         }
         const nextCursor = (updates.cursor && updates.cursor !== cursor) ? updates.cursor : null;
@@ -701,6 +754,7 @@ async function pollAccountUntilDeadline(env, db, account, fetchImpl, accountDead
         }
     } while (Date.now() < accountDeadline);
     console.log('[bot-claw] 轮询 ' + polls + ' 轮后让出 id=' + account.id);
+    return { polls };
 }
 
 /** 单条入站消息：绑定身份校验 → 排重 → 共享指令大脑 → 原会话回复 */
@@ -809,19 +863,35 @@ export async function pollClawAccounts(env, db, fetchImpl = fetch, options = {})
         "SELECT * FROM bot_claw_accounts WHERE is_deleted = 0 AND status = 'bound' ORDER BY last_poll_at ASC NULLS FIRST, id ASC LIMIT ?1"
     ).bind(MAX_ACCOUNTS_PER_RUN).all();
     const accounts = (rows && rows.results) || [];
-    const slice = accounts.length ? Math.max(POLL_MIN_SLICE_MS, Math.floor(budget / accounts.length)) : budget;
+    const nowMs = Number.isFinite(opts.nowMs) ? Number(opts.nowMs) : Date.now();
+    // 多账号按分钟轮转起始偏移，确保在 last_poll_at 节流刷新时依然公平分配首段预算
+    const startOffset = accounts.length > 1 ? (Math.floor(nowMs / 60000) % accounts.length) : 0;
+    const rotated = startOffset ? [...accounts.slice(startOffset), ...accounts.slice(0, startOffset)] : accounts;
+    const slice = rotated.length ? Math.max(POLL_MIN_SLICE_MS, Math.floor(budget / rotated.length)) : budget;
     let errors = 0;
+    let polls = 0;
+    let skippedOverlap = 0;
     let lastError = null;
-    for (const account of accounts) {
+    const lockTtlMs = Math.max(60000, budget + 15000);
+    for (const account of rotated) {
+        const lock = opts.skipLock ? { taskKey: null, expiresIso: '' } : await tryAcquirePollLock(db, account.id, nowMs, lockTtlMs);
+        if (!lock) {
+            skippedOverlap += 1;
+            console.warn('[bot-claw] 上一轮轮询尚未结束，跳过本轮并发重叠 id=' + account.id);
+            continue;
+        }
         const accountDeadline = Math.min(runDeadline, Date.now() + slice);
         try {
-            await pollAccountUntilDeadline(env, db, account, fetchImpl, accountDeadline, opts.errorBackoffMs, opts.defer);
+            const res = await pollAccountUntilDeadline(env, db, account, fetchImpl, accountDeadline, opts.errorBackoffMs, opts.defer, opts);
+            polls += Number((res && res.polls) || 0);
         } catch (err) {
             errors += 1;
             lastError = err && err.message ? err.message : String(err);
             console.error('[bot-claw] 轮询失败 id=' + account.id + ': ' + lastError);
             await markAccountError(db, account.id, lastError);
+        } finally {
+            await releasePollLock(db, lock);
         }
     }
-    return { accounts: accounts.length, errors, lastError };
+    return { accounts: accounts.length, errors, polls, skippedOverlap, lastError };
 }

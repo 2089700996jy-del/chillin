@@ -33,8 +33,9 @@ export async function cleanupAuditLogs(db, keepDays = 180) {
     };
 }
 
-export async function scanAndAudit(db, userId = null) {
+export async function scanAndAudit(db, userId = null, options = {}) {
     const results = { scanned: 0, quarantined: 0, removed: 0, alerts: [] };
+    const since = options && typeof options.since === 'string' && options.since.trim() ? options.since.trim() : null;
     const tables = [
         { name: 'notes', cols: ['title', 'content', 'annotations'] },
         { name: 'quick_feeds', cols: ['content', 'summary', 'tags', 'media_url'] },
@@ -43,11 +44,20 @@ export async function scanAndAudit(db, userId = null) {
     ];
 
     for (const t of tables) {
-        // 只扫「尚未隔离」的行：改成软删后行仍然存在，若不排除会被每轮扫描反复命中，
-        // 变成「每次都往 ugc_quarantine / audit_log 追加一条」的新循环。
-        const rows = userId
-            ? await db.prepare(`SELECT * FROM ${t.name} WHERE user_id = ?1 AND IFNULL(is_deleted, 0) = 0`).bind(userId).all()
-            : await db.prepare(`SELECT * FROM ${t.name} WHERE IFNULL(is_deleted, 0) = 0`).all();
+        // 只扫「尚未隔离」的行；若传入 since，则仅增量扫描自上次扫描后更新过的行
+        const clauses = ['IFNULL(is_deleted, 0) = 0'];
+        const binds = [];
+        if (userId) {
+            binds.push(userId);
+            clauses.push(`user_id = ?${binds.length}`);
+        }
+        if (since) {
+            binds.push(since);
+            clauses.push(`updated_at >= ?${binds.length}`);
+        }
+        const sql = `SELECT * FROM ${t.name} WHERE ${clauses.join(' AND ')}`;
+        const stmt = db.prepare(sql);
+        const rows = binds.length ? await stmt.bind(...binds).all() : await stmt.all();
         for (const row of (rows.results || [])) {
             results.scanned++;
             if (ugcHasViolation(row, t.cols)) {

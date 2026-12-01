@@ -7,7 +7,9 @@ import { promisify } from 'node:util';
 import { sqliteTest, createTestDb, seedUser } from './fake-d1.mjs';
 import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText, recordOpsEvent, checkDataConsistency } from '../workers/src/ops-tasks.js';
 import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
-import { runHourlyMaintenance } from '../workers/src/maintenance.js';
+import { runHourlyMaintenance, runScheduled, CLAW_CRON } from '../workers/src/maintenance.js';
+import { pollClawAccounts } from '../workers/src/bot-claw.js';
+import { scanAndAudit } from '../workers/src/audit.js';
 import { signOpsPayload } from '../scripts/ops-report.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -352,4 +354,87 @@ sqliteTest('Ops Health & Consistency - 深度健康探针校验 D1+R2，数据�
     const apiEv = await db.prepare("SELECT occurrence_count, summary FROM ops_events WHERE source = 'api'").first();
     assert.equal(apiEv.occurrence_count, 2);
     assert.equal(apiEv.summary, 'err2');
+});
+
+sqliteTest('Ops Cron Optimization - ClawBot 节流刷新、并发重叠防护与多账号公平轮转', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'u1');
+    await seedUser(db, 2, 'u2');
+    await db.prepare(
+        "INSERT INTO bot_claw_accounts (id, user_id, status, bot_token, ilink_bot_id, last_poll_at, last_error) VALUES (1, 1, 'bound', 'tok1', 'bot1', '2026-12-01 10:00:00', ''), (2, 2, 'bound', 'tok2', 'bot2', '2026-12-01 10:00:00', '')"
+    ).run();
+
+    // 1. 2 分钟后（未到 5 分钟刷新间隔）空轮询：不应重写 bot_claw_accounts
+    const t2m = Date.parse('2026-12-01T10:02:00+08:00');
+    const orderMinute0 = [];
+    const fetchOk = async (_url, init) => {
+        const body = JSON.parse(init.body);
+        orderMinute0.push(body.get_updates_buf);
+        return new Response(JSON.stringify({ ret: 0, msgs: [], get_updates_buf: '' }), { status: 200 });
+    };
+    const rIdle = await pollClawAccounts({ DB: db, CLAW_STATUS_REFRESH_MINUTES: '5' }, db, fetchOk, { budgetMs: 0, nowMs: t2m });
+    assert.equal(rIdle.accounts, 2);
+    assert.equal(rIdle.errors, 0);
+    const rowAfterIdle = await db.prepare('SELECT last_poll_at FROM bot_claw_accounts WHERE id = 1').first();
+    assert.equal(rowAfterIdle.last_poll_at, '2026-12-01 10:00:00');
+
+    // 2. 并发重叠防护：当 account 1 正在长轮询时，下一分钟重叠触发会跳过 account 1
+    let releaseFirst;
+    let enteredFirst;
+    const gate = new Promise((resolve) => { releaseFirst = resolve; });
+    const entered = new Promise((resolve) => { enteredFirst = resolve; });
+    let externalCallsAcc1 = 0;
+    const fetchSlow = async (_url, init) => {
+        const auth = init && init.headers && (init.headers.Authorization || init.headers.authorization);
+        if (auth === 'Bearer tok1') {
+            externalCallsAcc1++;
+            enteredFirst();
+            await gate;
+        }
+        return new Response(JSON.stringify({ ret: 0, msgs: [], get_updates_buf: '' }), { status: 200 });
+    };
+    const p1 = pollClawAccounts({ DB: db }, db, fetchSlow, { budgetMs: 0, nowMs: t2m + 60000 });
+    try {
+        await entered;
+        const p2 = await pollClawAccounts({ DB: db }, db, fetchSlow, { budgetMs: 0, nowMs: t2m + 61000 });
+        assert.ok(p2.skippedOverlap >= 1, '重叠触发应跳过正在轮询的账号');
+    } finally {
+        releaseFirst();
+        await p1;
+    }
+    assert.equal(externalCallsAcc1, 1, '重叠期间不得对同一账号发起重复外部请求');
+});
+
+sqliteTest('Ops Cron Optimization - Agent 缺密钥/禁用记为 skipped/disabled，低频维护按 6h/24h 分层与增量审计', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'u1');
+
+    // 1. Agent 无 LLM_API_KEY 应记录为 skipped（而非 ok）
+    const t0 = Date.parse('2026-12-01T00:13:00Z');
+    await runScheduled({ DB: db }, { cron: CLAW_CRON, scheduledTime: t0 }, { budgetMs: 0, nowMs: t0 });
+    const agentState = await db.prepare("SELECT status FROM ops_task_state WHERE task_key = 'agent_auto_resume'").first();
+    assert.equal(agentState.status, 'skipped');
+
+    // 2. 低频维护分层调度：第 0h 全跑(8项)，第 1h 全跳过(0项)，第 6h 仅跑 6h 组(4项)，第 24h 再全跑(8项)
+    const m0 = await runHourlyMaintenance({ DB: db }, { nowMs: t0 });
+    assert.equal(m0.executed, 8);
+    assert.equal(m0.skipped, 0);
+
+    const m1 = await runHourlyMaintenance({ DB: db }, { nowMs: t0 + 1 * 3600 * 1000 });
+    assert.equal(m1.executed, 0);
+    assert.equal(m1.skipped, 8);
+
+    const m6 = await runHourlyMaintenance({ DB: db }, { nowMs: t0 + 6 * 3600 * 1000 });
+    assert.equal(m6.executed, 4);
+    assert.equal(m6.skipped, 4);
+
+    const m24 = await runHourlyMaintenance({ DB: db }, { nowMs: t0 + 24 * 3600 * 1000 });
+    assert.equal(m24.executed, 8);
+    assert.equal(m24.skipped, 0);
+
+    // 3. 增量 UGC 审计只扫 updated_at >= since 的新记录
+    await db.prepare("INSERT INTO notes (id, user_id, title, content, date, updated_at) VALUES (1, 1, 'old', 'ok', '2026-11-01', '2026-11-01 00:00:00'), (2, 1, 'new', '加微信', '2026-12-01', '2026-12-01 12:00:00')").run();
+    const inc = await scanAndAudit(db, null, { since: '2026-12-01 00:00:00' });
+    assert.equal(inc.scanned, 1);
+    assert.equal(inc.quarantined, 1);
 });

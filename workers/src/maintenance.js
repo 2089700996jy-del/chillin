@@ -2,14 +2,8 @@
  * 定时任务编排：网关只保留一行 async scheduled，具体任务在这里分组。
  *
  * 两条 cron（见 wrangler.toml）：
- * - '* * * * *'  微信 ClawBot 与 Agent 调度：先处理用户自己设的定点提醒（到点必达，单轮最多 5 条），
- *               再看要不要主动关怀（每天至多一次，绝大多数分钟只做几次廉价判断），
- *               然后长轮询（55s 预算内持续拉取）与 Agent 后台续跑并行并发执行
- *               （避免长轮询串行耗尽 55s 导致 Agent 调度饥饿与超时被强杀）。
- * - '13 * * * *' 每小时维护：UGC 扫描、Session 清理、限流窗口清理、R2 备份保留、审计日志保留、运维历史清理
- *
- * 两次触发共用一个 scheduled 入口，靠 event.cron 分流——否则每分钟一次的触发
- * 会把按小时设计的维护任务带着跑 60 遍。
+ * - '* * * * *'  高频业务（微信提醒、主动关怀、早 8 点天气关怀、ClawBot 长轮询、Agent 后台续跑）
+ * - '13 * * * *' 低频维护（按可配置周期分层执行：6h 审计/一致性/Session/限流，24h 收件箱/日志/Ops/R2 清理）
  */
 
 import { scanAndAudit, cleanupAuditLogs } from './audit.js';
@@ -26,6 +20,67 @@ import { recordTaskOutcome, cleanupOpsHistory, checkDataConsistency } from './op
 /** 每分钟触发的那条 cron 表达式，与 wrangler.toml 保持一致 */
 export const CLAW_CRON = '* * * * *';
 
+/** 默认低频维护任务周期（小时；0 表示禁用），可通过 env.OPS_MAINTENANCE_SCHEDULE_JSON 覆盖 */
+export const MAINTENANCE_DEFAULT_HOURS = Object.freeze({
+    hourly_audit_scan: 6,
+    hourly_data_consistency: 6,
+    hourly_session_cleanup: 6,
+    hourly_rate_limit_cleanup: 6,
+    hourly_claw_inbox_cleanup: 24,
+    hourly_audit_retention: 24,
+    hourly_ops_retention: 24,
+    hourly_r2_backup_retention: 24
+});
+
+export function resolveMaintenanceSchedule(env, overrides = null) {
+    const schedule = { ...MAINTENANCE_DEFAULT_HOURS };
+    if (env && env.OPS_DISABLE_R2_PRUNE === 'true') {
+        schedule.hourly_r2_backup_retention = 0;
+    }
+    if (env && typeof env.OPS_MAINTENANCE_SCHEDULE_JSON === 'string' && env.OPS_MAINTENANCE_SCHEDULE_JSON.trim()) {
+        try {
+            const parsed = JSON.parse(env.OPS_MAINTENANCE_SCHEDULE_JSON);
+            if (parsed && typeof parsed === 'object') {
+                for (const [k, v] of Object.entries(parsed)) {
+                    if (k in schedule && Number.isFinite(Number(v)) && Number(v) >= 0) {
+                        schedule[k] = Number(v);
+                    }
+                }
+            }
+        } catch { /* 忽略格式错误配置，回落默认周期 */ }
+    }
+    if (overrides && typeof overrides === 'object') {
+        for (const [k, v] of Object.entries(overrides)) {
+            if (k in schedule && Number.isFinite(Number(v)) && Number(v) >= 0) {
+                schedule[k] = Number(v);
+            }
+        }
+    }
+    return schedule;
+}
+
+function toEast8SqlDatetime(ms) {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    return d.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+async function isMaintenanceTaskDue(db, taskKey, intervalHours, nowMs, forceAll) {
+    if (intervalHours <= 0) return { due: false, disabled: true, lastRunAt: null };
+    if (forceAll || !db) return { due: true, disabled: false, lastRunAt: null };
+    try {
+        const row = await db.prepare('SELECT last_run_at FROM ops_task_state WHERE task_key = ?1').bind(taskKey).first();
+        if (!row || !row.last_run_at) return { due: true, disabled: false, lastRunAt: null };
+        const lastMs = Date.parse(row.last_run_at);
+        if (!Number.isFinite(lastMs)) return { due: true, disabled: false, lastRunAt: null };
+        const intervalMs = intervalHours * 3600 * 1000;
+        // 留 2 分钟调度抖动容差，避免 13 * * * * 轻微延迟导致多等一整轮
+        const due = (nowMs - lastMs) >= (intervalMs - 120 * 1000);
+        return { due, disabled: false, lastRunAt: row.last_run_at };
+    } catch {
+        return { due: true, disabled: false, lastRunAt: null };
+    }
+}
+
 async function safeRecordTask(db, env, outcome) {
     try {
         await recordTaskOutcome(db, env, outcome);
@@ -36,85 +91,133 @@ async function safeRecordTask(db, env, outcome) {
 
 export async function runHourlyMaintenance(env, options = {}) {
     const nowMs = Number.isFinite(options && options.nowMs) ? Number(options.nowMs) : Date.now();
+    const forceAll = Boolean(options && options.forceAll);
+    const schedule = resolveMaintenanceSchedule(env, options && options.schedule);
+    const db = env && env.DB;
     const startMs = Date.now();
+
     const tasks = [
-        ['audit scan', async () => {
-            const r = await scanAndAudit(env.DB);
-            console.log('[audit] scheduled scan: scanned=' + r.scanned + ' quarantined=' + r.quarantined);
-            return r;
+        ['hourly_audit_scan', 'UGC 增量审计', async ({ lastRunAt }) => {
+            const sinceMs = lastRunAt ? Math.max(0, Date.parse(lastRunAt) - 5 * 60 * 1000) : 0;
+            const since = sinceMs ? toEast8SqlDatetime(sinceMs) : null;
+            const r = await scanAndAudit(db, null, { since });
+            console.log('[audit] scheduled scan: scanned=' + r.scanned + ' quarantined=' + r.quarantined + (since ? ' (incremental)' : ' (full)'));
+            return { hasWork: r.quarantined > 0, processed: r.scanned, metrics: r };
         }],
-        ['session cleanup', async () => {
-            const removed = await cleanExpiredSessions(env.DB);
+        ['hourly_data_consistency', '业务数据一致性巡检', async () => {
+            const r = await checkDataConsistency(db, nowMs);
+            if (!r.ok) console.warn('[ops] consistency issues:', JSON.stringify(r.issues));
+            return { hasWork: !r.ok, processed: r.issues.length, metrics: r };
+        }],
+        ['hourly_session_cleanup', '过期 Session 清理', async () => {
+            const removed = await cleanExpiredSessions(db);
             console.log('[session] scheduled cleanup: removed=' + removed);
-            return { removed };
+            return { hasWork: removed > 0, processed: removed, metrics: { removed } };
         }],
-        ['rate-limit cleanup', async () => {
-            const removed = await cleanupRateLimits(env.DB);
+        ['hourly_rate_limit_cleanup', '过期速率限制清理', async () => {
+            const removed = await cleanupRateLimits(db);
             console.log('[rate-limit] scheduled cleanup: removed=' + removed);
-            return { removed };
+            return { hasWork: removed > 0, processed: removed, metrics: { removed } };
         }],
-        ['bot-claw inbox retention', async () => {
-            const r = await cleanupClawInbox(env.DB);
+        ['hourly_claw_inbox_cleanup', 'ClawBot 收件箱历史清理', async () => {
+            const r = await cleanupClawInbox(db);
             console.log('[bot-claw] inbox cleanup: deleted=' + r.deleted);
-            return r;
+            return { hasWork: r.deleted > 0, processed: r.deleted, metrics: r };
         }],
-        ['r2 backup retention', async () => {
+        ['hourly_r2_backup_retention', 'R2 旧备份清理', async () => {
             const r = await pruneOldBackups(env);
             console.log('[r2] backup retention: scanned=' + r.scanned + ' deleted=' + r.deleted);
-            return r;
+            return { hasWork: r.deleted > 0, processed: r.scanned, metrics: r };
         }],
-        ['audit retention', async () => {
-            const r = await cleanupAuditLogs(env.DB);
+        ['hourly_audit_retention', '审计与隔离日志清理', async () => {
+            const r = await cleanupAuditLogs(db);
             console.log('[audit] retention cleanup: logs=' + r.auditLogs + ' quarantine=' + r.quarantine);
-            return r;
+            return { hasWork: (r.auditLogs + r.quarantine) > 0, processed: r.auditLogs + r.quarantine, metrics: r };
         }],
-        ['ops history retention', async () => {
-            const r = await cleanupOpsHistory(env.DB, nowMs);
+        ['hourly_ops_retention', '运维明细历史清理', async () => {
+            const r = await cleanupOpsHistory(db, nowMs);
             console.log('[ops] retention cleanup: runs=' + r.runsDeleted + ' events=' + r.eventsDeleted + ' deliveries=' + r.deliveriesDeleted);
-            return r;
-        }],
-        ['data consistency check', async () => {
-            const r = await checkDataConsistency(env.DB, nowMs);
-            if (!r.ok) console.warn('[ops] consistency issues:', JSON.stringify(r.issues));
-            return r;
+            return { hasWork: (r.runsDeleted + r.eventsDeleted + r.deliveriesDeleted) > 0, processed: r.runsDeleted + r.eventsDeleted + r.deliveriesDeleted, metrics: r };
         }]
     ];
 
+    let executed = 0;
+    let skipped = 0;
     let succeeded = 0;
     let failed = 0;
     const failedTasks = [];
-    for (const [label, task] of tasks) {
+
+    for (const [taskKey, displayName, taskFn] of tasks) {
+        const intervalHours = schedule[taskKey] ?? 24;
+        const dueState = await isMaintenanceTaskDue(db, taskKey, intervalHours, nowMs, forceAll);
+        if (!dueState.due) {
+            skipped += 1;
+            continue;
+        }
+        executed += 1;
+        const t0 = Date.now();
         try {
-            await task();
+            const res = await taskFn(dueState) || {};
             succeeded += 1;
+            await safeRecordTask(db, env, {
+                taskKey,
+                taskGroup: 'hourly_cron',
+                displayName,
+                ok: true,
+                hasWork: Boolean(res.hasWork),
+                processedCount: Number(res.processed || 0),
+                durationMs: Date.now() - t0,
+                nowMs,
+                forceStateUpdate: true,
+                summary: `周期 ${intervalHours}h · 处理=${Number(res.processed || 0)}`,
+                metrics: res.metrics
+            });
         } catch (err) {
             failed += 1;
             const msg = err && err.message ? err.message : String(err);
-            failedTasks.push(`${label}: ${msg}`);
-            console.error('[scheduled] ' + label + ' failed:', err);
+            failedTasks.push(`${displayName}: ${msg}`);
+            console.error('[scheduled] ' + taskKey + ' failed:', err);
+            await safeRecordTask(db, env, {
+                taskKey,
+                taskGroup: 'hourly_cron',
+                displayName,
+                ok: false,
+                hasWork: true,
+                failedCount: 1,
+                durationMs: Date.now() - t0,
+                nowMs,
+                forceStateUpdate: true,
+                error: err
+            });
         }
     }
 
     const partialFailure = failed > 0 && succeeded > 0;
-    const allFailed = failed > 0 && succeeded === 0;
-    await safeRecordTask(env && env.DB, env, {
+    const allFailed = failed > 0 && succeeded === 0 && executed > 0;
+    const anyWork = failed > 0;
+    await safeRecordTask(db, env, {
         taskKey: 'hourly_maintenance',
         taskGroup: 'hourly_cron',
-        displayName: '每小时系统维护',
+        displayName: '低频维护总调度',
         runKind: 'maintenance',
         ok: !allFailed,
         partialFailure,
-        hasWork: true,
-        processedCount: tasks.length,
+        skipped: executed === 0 && failed === 0,
+        hasWork: anyWork,
+        processedCount: executed,
         failedCount: failed,
         durationMs: Date.now() - startMs,
         nowMs,
-        summary: failed > 0
-            ? `维护部分失败 (${succeeded}/${tasks.length} 成功): ${failedTasks.join('; ')}`
-            : `维护完成 (${succeeded}/${tasks.length} 子任务全部成功)`,
+        summary: executed === 0
+            ? `本小时无到期维护任务（跳过 ${skipped} 项）`
+            : (failed > 0
+                ? `维护部分失败 (${succeeded}/${executed} 成功, 跳过 ${skipped}): ${failedTasks.join('; ')}`
+                : `维护完成 (执行 ${succeeded} 项, 跳过 ${skipped} 项)`),
         error: failed > 0 ? failedTasks[0] : null,
-        details: { succeeded, failed, failedTasks }
+        details: { executed, skipped, succeeded, failed, failedTasks }
     });
+
+    return { executed, skipped, succeeded, failed };
 }
 
 /** pollOptions 透传给 pollClawAccounts；ctx 用于把重活交给 waitUntil */
@@ -178,12 +281,14 @@ export async function runScheduled(env, event, pollOptions, ctx) {
                 const skipped = Number(r.skipped || 0);
                 const failed = Number(r.failed || 0);
                 const isErr = r.state === 'error' || failed > 0;
+                const isSkipped = !isErr && (r.state === 'closed' || r.state === 'no-llm' || r.state === 'no-db');
                 await safeRecordTask(db, env, {
                     taskKey: 'bot_outreach',
                     taskGroup: 'minute_cron',
                     displayName: '主动关怀检查',
                     ok: !isErr,
                     partialFailure: isErr && sent > 0,
+                    skipped: isSkipped,
                     hasWork: sent > 0 || failed > 0,
                     processedCount: sent + skipped + failed,
                     deliveredCount: sent,
@@ -269,14 +374,17 @@ export async function runScheduled(env, event, pollOptions, ctx) {
                         taskGroup: 'minute_cron',
                         displayName: 'ClawBot 长轮询',
                         ok: errors === 0,
+                        skipped: Number(r.accounts || 0) === 0,
                         hasWork: errors > 0,
                         processedCount: Number(r.accounts || 0),
                         failedCount: errors,
                         durationMs: Date.now() - t0,
                         nowMs: scheduledMs,
-                        summary: errors > 0 ? `轮询异常 accounts=${r.accounts} errors=${errors}` : `心跳正常 accounts=${r.accounts || 0}`,
+                        summary: errors > 0
+                            ? `轮询异常 accounts=${r.accounts} errors=${errors}`
+                            : `accounts=${r.accounts || 0} polls=${r.polls || 0} overlapSkipped=${r.skippedOverlap || 0}`,
                         error: errors > 0 ? (r.lastError || `轮询失败 ${errors} 个账号`) : null,
-                        metrics: { accounts: r.accounts || 0, errors }
+                        metrics: { accounts: r.accounts || 0, errors, polls: r.polls || 0, skippedOverlap: r.skippedOverlap || 0 }
                     });
                 } catch (err) {
                     console.error('[scheduled] bot poll failed:', err);
@@ -306,14 +414,18 @@ export async function runScheduled(env, event, pollOptions, ctx) {
                         displayName: 'Agent 后台调度',
                         ok: failed === 0,
                         partialFailure: failed > 0 && processed > failed,
+                        skipped: Boolean(r.skipped),
+                        skipReason: r.reason || null,
                         hasWork: processed > 0 || failed > 0,
                         processedCount: processed,
                         failedCount: failed,
                         durationMs: Date.now() - t0,
                         nowMs: scheduledMs,
-                        summary: processed > 0 ? `处理=${processed}, 失败=${failed}` : '无待续跑任务',
+                        summary: r.skipped
+                            ? (r.reason === 'disabled' ? '已禁用，跳过' : '未配置 LLM_API_KEY，跳过')
+                            : (processed > 0 ? `处理=${processed}, 失败=${failed}` : '无待续跑任务'),
                         error: failed > 0 ? `Agent 续跑失败 ${failed} 次` : null,
-                        metrics: { processed, failed, skipped: Boolean(r.skipped) }
+                        metrics: { processed, failed, skipped: Boolean(r.skipped), reason: r.reason || null }
                     });
                 } catch (err) {
                     console.error('[scheduled] agent auto resume failed:', err);

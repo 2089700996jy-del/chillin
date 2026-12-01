@@ -145,8 +145,13 @@ async function requeueAfterCrash(db, run, error) {
  */
 export async function runAutoResume(env, options = {}) {
     const db = env && env.DB;
-    if (!db) return { processed: 0, failed: 0, skipped: true };
-    if (!env.LLM_API_KEY && !options.agentRunner) return { processed: 0, failed: 0, skipped: true };
+    if (!db) return { processed: 0, failed: 0, skipped: true, reason: 'no_db' };
+    if (env && env.AGENT_AUTO_RESUME_ENABLED === 'false') {
+        return { processed: 0, failed: 0, skipped: true, reason: 'disabled' };
+    }
+    if (!env.LLM_API_KEY && !options.agentRunner) {
+        return { processed: 0, failed: 0, skipped: true, reason: 'no_llm_key' };
+    }
 
     const limit = Math.max(1, Math.min(3, Number(options.limit || AUTO_RESUME_LIMIT)));
     let processed = 0;
