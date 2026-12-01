@@ -1036,3 +1036,11 @@ test('Sync & Router - 设备 B 首页拉取笔记后立即刷新渲染，切至�
 
 
 
+
+test('Sync - hasResourceListChanged detects same-second content changes', async () => {
+    const { hasResourceListChanged } = await import('../public/js/sync.js');
+    const prev = [{ id: 10, title: 'T', content: 'v2', updated_at: '2026-12-01 17:17:05', _dirty: false }];
+    const next = [{ id: 10, title: 'T', content: 'v3', updated_at: '2026-12-01 17:17:05', _dirty: false }];
+    assert.equal(hasResourceListChanged(prev, next), true);
+    assert.equal(hasResourceListChanged(prev, [{ ...prev[0] }]), false);
+});

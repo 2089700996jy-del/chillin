@@ -1341,6 +1341,10 @@ export function hasResourceListChanged(curr, next) {
         if (a.id !== b.id) return true;
         if ((a.updated_at || a.updatedAt) !== (b.updated_at || b.updatedAt)) return true;
         if (!!a._dirty !== !!b._dirty) return true;
+        // 同秒内多端先后落库时 updated_at 字符串可能相同，必须继续比对核心内容字段
+        if (a.title !== b.title || a.content !== b.content || a.summary !== b.summary) return true;
+        if (a.url !== b.url || a.description !== b.description || Boolean(a.is_deleted) !== Boolean(b.is_deleted)) return true;
+        if (a.annotations !== b.annotations || a.tags !== b.tags || a.media_url !== b.media_url) return true;
     }
     return false;
 }
