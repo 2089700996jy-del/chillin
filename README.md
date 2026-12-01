@@ -20,7 +20,7 @@
 | 🌱 长期线索 | 跨月份反复出现的念头会被聚成「正在生长的线索」：每条都带原文短句与日期，可一键写成带下一步 checklist 的笔记、设明晚 20:00 的微信提醒，或先放下 30 天；同一批线索也会进入 Bot 主动关怀，让它能说「你之前也想过这个，要不要继续」 |
 | 🤖 微信 ClawBot | 设置弹层内直接扫码绑定/解绑（二维码有效期以微信服务端状态为准；扫码后轮询确认，重定向与已绑定/配对码等异常有明确提示；图片/链接/模型等慢处理交给 `ctx.waitUntil` 后台完成并主动回推）；绑定后可在微信里记事、收藏、存提示词、看列表（最近 10 条）、改/删（先预览或确认，删除只软删）、记交流偏好（反馈先确认）、发多图（默认逐张快速识图，问表格/图表/多图共同问题时深度看图）、提问、设提醒、健康打卡、建目标/看进度/排队继续/暂停、集中审批保存与追加笔记，主动关怀可随时关；聊天提示词按语境自然回应，不默认共情或给建议，主动关怀同用朋友口吻；文字与识图统一走 `deepseek-flash`，显式关闭 thinking |
 | 🔍 命令面板 | `⌘K` / `Ctrl+K` 呼出：快捷指令 + 跨模块检索 + 关键词高亮 + 全键盘导航 |
-| 📶 PWA | 全部前端模块（30 个 `js/` 模块 + `app.js`）离线预缓存、断网降级、重连自动补偿同步、版本热更新通知；**v2.5.165** 聚合拉取支持 keyset 游标分页（每页 100 条，逐页合并后仍保留全量离线缓存）；v2.5.166 推送订阅同步失败显式提示并可重试；v2.5.167 AI 回响来源在筛选/分页后可先扩窗再定位；**v2.5.190 同步冲突保护**：每记录保存云端基线，离线双端改同一条时进入冲突中心，可选保留本地/保留云端/手动合并，旧版本先存档可恢复；**v2.5.233 整页缩放锁定**：viewport 声明 + iOS 私有 `gesture*` 事件，双指放大不再缩放整页 |
+| 📶 PWA | 全部前端模块（31 个 `js/` 模块 + `app.js`）离线预缓存、断网降级、重连自动补偿同步、版本热更新通知；**v2.5.165** 聚合拉取支持 keyset 游标分页（每页 100 条，逐页合并后仍保留全量离线缓存）；v2.5.166 推送订阅同步失败显式提示并可重试；v2.5.167 AI 回响来源在筛选/分页后可先扩窗再定位；**v2.5.190 同步冲突保护**：每记录保存云端基线，离线双端改同一条时进入冲突中心，可选保留本地/保留云端/手动合并，旧版本先存档可恢复；**v2.5.233 整页缩放锁定**：viewport 声明 + iOS 私有 `gesture*` 事件，双指放大不再缩放整页 |
 
 ## 技术栈
 
@@ -39,16 +39,16 @@ public/             Cloudflare Pages 的**发布目录**（build output director
   style.css         全部样式（设计令牌 + Inset Grouped + 主题 + 骨架屏；单一强调色、无边框柔和阴影材质、首屏柔光渐变与留白节奏、悬浮胶囊底栏与滚动智能收起、窄屏思考轨迹头部单行收纳、移动端顶部留白收紧、PWA 更新提示去重、应用级深色主题）
   sw.js             Service Worker（预缓存全部模块，绝不把 JS 降级为 HTML）
   manifest.json     PWA 清单      _headers  安全响应头（CSP / HSTS …）      version.json  版本探测
-  js/               30 个 ES 模块（auth / bot-claw-ui / sync / feeds / insights / feature-loader / … / trusted-types）
+  js/               31 个 ES 模块（auth / bot-claw-ui / ops / sync / feeds / insights / feature-loader / … / trusted-types）
   icons/            PWA 图标（180 / 192 / 512）
   vendor/           自托管第三方运行时（DOMPurify 3.1.7，字节与官方发布一致，见测试校验）
 workers/api.js      网关路由、CORS、鉴权闸门、定时任务
-workers/src/        46 个领域模块（security / security-network / security-crypto / auth /
+workers/src/        48 个领域模块（security / security-network / security-crypto / auth /
                     garden-shared / garden-resources / garden-sync / garden-backup-mail / garden-media / garden-books /
                     garden-export / garden-echo / insights / rag / rag-index / llm / ai / ai-tools / agent-tools-expanded / ai-runtime / agent-store / agent-executor / agent-lifecycle / agent-scheduler / agent-goals / agent-approvals / agent-checkpoint / agent-web / audit / bot-commands / bot-garden / bot-agent-commands / bot-butler / bot-preferences /
                     bot-claw / bot-memory / bot-health / bot-outreach / bot-reminders /
                     bot-web / bot-weather / bot-media / bot-image-flow / bot-vision / bot-links /
-                    maintenance）
+                    ops / ops-tasks / maintenance）
 migrations/         D1 迁移 0001–0045（含会话令牌哈希与元数据、共享限流、审计保留索引、阅读进度同步与写入保护、图片元数据/R2 搬迁、阅读器云端书库、created_at 东八区口径统一、微信 ClawBot 绑定表、Bot 对话上下文与「关于我」档案、Bot 主动关怀开关与发送审计、图片待存确认位、待存卡片元数据、Bot 定点提醒状态机、联网检索缓存、quick_feeds 时间默认值东八区重建、健康打卡每日一行 health_daily、Bot 提醒追问状态机与退避重试、长期记忆 FTS5 索引与关联召回、Bot 管家待确认动作、Bot 交流偏好、多图待存批次、Agent 目标/任务/运行/步骤/审批、Agent 单目标预算、Push 设备去重、Bot 最近入站 context_token、目标级 Bot 自动发送授权、天气每日记录与晨间关怀、微信 ClawBot 入站消息队列、系统运维与跨仓联动事件表）
 tests/              Node 原生单测（node:test，零第三方测试框架）
 functions/          Pages Functions 反向代理（**必须位于仓库根**，不能放进发布目录）
@@ -131,7 +131,7 @@ npm run backup:full                    # D1 SQL + R2 每个对象 → backups/fu
 npm run backup:full -- --no-r2         # 只导 D1 和清单，不下载 R2（会标记为不完整）
 npm run backup:full -- --no-upload     # 不把 D1/清单副本推到 R2
 npm run backup:verify -- backups/full-<UTC>   # 校验 D1 gzip、每个 R2 对象 size + SHA-256
-npm run backup:drill                   # 独立临时目录里的恢复演练（CI 每周跑）
+npm run backup:drill                   # 独立临时目录里的本地恢复演练（按需手动执行）
 ```
 
 * 完整备份目录含 `manifest.json`、`chillin-d1.sql.gz`、`r2/uploads/...`、`r2/books/...`；清单逐个记录 R2 key、size、SHA-256、MIME 与 D1 迁移版本。
@@ -139,11 +139,11 @@ npm run backup:drill                   # 独立临时目录里的恢复演练（
 * R2 二进制只在本地完整备份目录里；请定期把 `backups/full-*` 复制到**离线介质或另一个桶/账号**——源桶整体丢失时，只有这份目录能救命。R2 里的历史备份快照不重复打包，避免自我引用。
 * `backups/` 已写入 `.gitignore`，**绝不会被提交**（含密码哈希、图片与书籍正文）。
 * 一键恢复：`npm run restore:full -- backups/full-<UTC> --local`（本地演练）或 `-- --yes`（远端生产，先恢复 R2，再清空旧业务表并导入 D1；`--no-reset` 可保留旧表，`--dry-run` 只校验）。旧的 D1-only 恢复仍可用：`npm run restore -- backups/chillin-d1-<时间戳>.sql.gz --yes`。
-* 周级 `Restore Drill` GitHub Actions 会在干净 runner 上生成最小备份、校验哈希、模拟隔离目录恢复并跑 `restore:full --dry-run`；生产包仍建议每季度人工恢复到 staging D1/R2 抽查。
+* 日常 D1 回退优先利用 Cloudflare D1 **Time Travel**；外部可用性由 `.github/workflows/uptime-probe.yml` 每 30 分钟独立探测 Pages 首页与 Worker `/api/health?deep=1`。
 
 ## 可观测性
 
-* `GET /api/health` —— 返回 `{ ok, version, time }`；数据库探测失败时返回 503，可直接接 Uptime 监控；
+* `GET /api/health` —— 返回 `{ ok, version, time }`（附加 `?deep=1` 时额外探测 D1 与 R2 读写并返回 `dbOk` / `r2Ok`）；数据库探测失败时返回 503，可直接接 Uptime 监控；
 * `npx wrangler tail` —— 实时查看线上 Worker 日志；
 * 关键日志前缀：`[audit]`（违规扫描）、`[session]`（过期清理）、`[rate-limit]`（共享计数降级）、`[health]`（DB 探测失败）、`[upload]`、`[r2]`（备份快照保留清理）、`[reader-books]`（书库对象回收失败）。
 

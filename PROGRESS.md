@@ -1,12 +1,12 @@
 # Chillin 项目进度记录
 
-> 更新时间：2026-11-30。当前前端/Worker：**v2.5.288**（Worker/Pages 已部署、D1 迁移 `migrations/0001`–`0045` 已应用、R2 桶 `chillin-media` 已建（21 张））。
+> 更新时间：2026-12-01。当前前端/Worker：**v2.5.288**（Worker/Pages 已部署、D1 迁移 `migrations/0001`–`0045` 已应用、R2 桶 `chillin-media` 已建（21 张））。
 
 ## 项目是什么
 
 个人「数字花园」Web 应用（周记 / 笔记 / 收藏 / 随手记 / 提示词库 / TXT 阅读 / AI 记忆回响）。
 
-- 前端：`public/index.html` + `public/style.css` + `public/app.js` 编排 + `js/` 30 个 ESM 模块（原生无打包）。
+- 前端：`public/index.html` + `public/style.css` + `public/app.js` 编排 + `js/` 31 个 ESM 模块（原生无打包）。
 - 后端：Cloudflare Worker `workers/api.js` 网关（≤300 行红线）+ `src/` 48 个领域模块。
 - 数据库：Cloudflare D1（`migrations/0001`–`0045`）+ R2 桶 `chillin-media`。
 - 测试：`npm test` 原生零依赖单测套件（29 套件 / 475 用例，100% 通过）；静态暗病扫描：`npm run audit:system`。
@@ -80,7 +80,7 @@ git push origin main                         :: 触发 Pages 构建（前端后�
 
 Secrets（勿进仓）：`LLM_API_KEY`、`VAPID_PRIVATE_KEY` 等。
 
-**完整备份/恢复**：`npm run backup:full` → `backups/full-*`（D1 FTS5 安全导出 + R2 逐对象 SHA-256）；`backup:verify`；`restore:full`（R2→清旧表→D1）；`backup:drill` / 每周 Restore Drill。
+**数据保护与恢复**：日常 D1 回退优先利用 Cloudflare D1 Time Travel（高风险迁移前按需执行 `npm run backup`）；完整本地备份/恢复保留 `npm run backup:full` / `backup:verify` / `restore:full` / `backup:drill`（已移除定期 CI Restore Drill）。
 
 
 ---
@@ -89,14 +89,13 @@ Secrets（勿进仓）：`LLM_API_KEY`、`VAPID_PRIVATE_KEY` 等。
 
 - **已实现的接收端与内核**：
   - D1 迁移 `migrations/0045_ops_system.sql`（`ops_task_state` / `ops_task_runs` / `ops_events` / `ops_qa_runs` / `ops_deployments` / `ops_backup_checks` / `ops_event_deliveries`）。
-  - Cron 心跳节流与故障去重：`workers/src/ops-tasks.js`、`workers/src/maintenance.js`（15 分钟默认心跳、空轮询不写明细、部分子任务失败标为 `partial_failure`、每小时历史清理）。
+  - Cron 节流与分层调度：`workers/src/ops-tasks.js`、`workers/src/maintenance.js`、`workers/src/bot-claw.js`（15 分钟默认心跳、空轮询写库节流与防并发重叠锁、部分子任务失败标为 `partial_failure`、维护任务分层按 6h/24h 调度且支持 `OPS_MAINTENANCE_SCHEDULE_JSON` 配置）。
   - 统一事件接收与三元 SHA 校验：`workers/src/ops.js`（`POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签与防重放；`GET /api/ops/overview` & `/api/ops/task-runs`）。
   - 桌面 Web 端独立运维面板：`public/js/ops.js`（仅桌面端展示，移动端零改动）。
-- **已接通的本仓发送端**：
+- **已接通的本仓发送端与探活**：
   - `.github/workflows/ci.yml`：注入 `CHILLIN_GIT_SHA` / `CHILLIN_DEPLOYED_AT` 并回传 `worker.deployment.completed`。
-  - `.github/workflows/restore-drill.yml`：演练结束（含失败）回传 `restore-drill.completed`（明确标注模拟数据）。
+  - `.github/workflows/uptime-probe.yml`：每 30 分钟独立于 Chillin Worker 探测 Pages 首页与 Worker `/api/health?deep=1`（D1 + R2）。
   - `scripts/verify-backup.mjs --report-to-ops`：本地校验可选上报摘要（无凭证或上报失败不影响本地校验结论）。
-- **尚未接通的外部发送端与环境配置**：
-  - `chillin-test` 独立仓库中的 `qa.started` / `qa.completed` 发送端（需在 `chillin-test` 仓库接入 `OPS_WEBHOOK_SECRET_QA` 并向 `POST /api/internal/ops-events` 回传）。
-  - `staging.restore.completed` 隔离环境真实恢复流水线（面板当前明确展示「真实环境恢复验证尚未完成」）。
-  - Cloudflare Worker Secrets 与 GitHub Actions Secrets（`OPS_WEBHOOK_SECRET_QA` / `OPS_WEBHOOK_SECRET_DEPLOY` / `OPS_WEBHOOK_SECRET_DRILL` / `OPS_WEBHOOK_SECRET_BACKUP`、`CHILLIN_OPS_EVENTS_URL`）需在对应平台配置。
+- **外部联动与环境配置**：
+  - `chillin-test` 独立仓库中的 `qa.started` / `qa.completed` 上报依赖对应仓库 `OPS_WEBHOOK_SECRET_QA` 配置。
+  - Cloudflare Worker Secrets 与 GitHub Actions Secrets（`OPS_WEBHOOK_SECRET_QA` / `OPS_WEBHOOK_SECRET_DEPLOY` / `OPS_WEBHOOK_SECRET_BACKUP`、`CHILLIN_OPS_EVENTS_URL`）需在对应平台配置。
