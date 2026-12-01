@@ -9,7 +9,7 @@ import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText } from '../worker
 import { handleInternalOpsEvent, handleOpsApi, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
 import { runHourlyMaintenance } from '../workers/src/maintenance.js';
 import { signOpsPayload } from '../scripts/ops-report.mjs';
-import { buildSqlChunks } from '../scripts/staging-restore.mjs';
+import { restoreSqlToD1Parameterized } from '../scripts/staging-restore.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -305,19 +305,39 @@ sqliteTest('Ops Backup Verify CLI - 未配置上报密钥时本地校验依然�
     }
 });
 
-sqliteTest('Ops Staging Restore - 多语句 SQL 按 <=64KB 分片并保持引号/分号完整性', async () => {
+sqliteTest('Ops Staging Restore - 通过参数化绑定无损还原超长 120KB 行与 BLOB（无需切分 SQL）', async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const sqlite = new DatabaseSync(':memory:');
-    const rows = Array.from({ length: 40 }, (_, i) =>
-        `INSERT INTO notes VALUES(${i + 1}, 'note;${i}', '${'x'.repeat(2000)}');`
-    );
-    const sql = ['CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT, content TEXT);', ...rows].join('\n');
-    const chunks = buildSqlChunks(sql, 64 * 1024);
-    assert.ok(chunks.length >= 2, `expected >= 2 chunks, got ${chunks.length}`);
-    for (const chunk of chunks) {
-        assert.ok(Buffer.byteLength(chunk, 'utf8') <= 64 * 1024 + 512);
-        sqlite.exec(chunk);
-    }
-    const res = sqlite.prepare('SELECT COUNT(*) AS cnt FROM notes').get();
-    assert.equal(res.cnt, 40);
+    const targetDb = new DatabaseSync(':memory:');
+    const hugeOutput = 'step-log-'.repeat(14000); // ~126 KB > 100 KB
+    const blobBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const sqlText = [
+        'PRAGMA defer_foreign_keys=TRUE;',
+        'CREATE TABLE agent_steps (id INTEGER PRIMARY KEY, output TEXT);',
+        'CREATE TABLE files (id TEXT PRIMARY KEY, data BLOB);',
+        `INSERT INTO agent_steps VALUES(1, '${hugeOutput}');`,
+        `INSERT INTO files VALUES('f1', X'${blobBytes.toString('hex')}');`
+    ].join('\n');
+
+    const seenSqlLengths = [];
+    const queryD1 = async (sql, params = []) => {
+        seenSqlLengths.push(Buffer.byteLength(sql, 'utf8'));
+        const stmt = targetDb.prepare(sql);
+        if (/^\s*SELECT\b/i.test(sql)) return stmt.all(...params);
+        stmt.run(...params);
+        return [];
+    };
+    const execDdlFile = async (_name, content) => {
+        targetDb.exec(content);
+    };
+
+    const stats = await restoreSqlToD1Parameterized({ sqlText, queryD1, execDdlFile });
+    assert.equal(stats.tables, 2);
+    assert.equal(stats.rows, 2);
+    // 每条参数化 SQL 语句本身都极短（< 200 字节），绝不触发 SQLITE_TOOBIG
+    assert.ok(seenSqlLengths.every((len) => len < 200));
+
+    const stepRow = targetDb.prepare('SELECT output FROM agent_steps WHERE id = 1').get();
+    assert.equal(stepRow.output, hugeOutput);
+    const fileRow = targetDb.prepare("SELECT hex(data) AS hx FROM files WHERE id = 'f1'").get();
+    assert.equal(fileRow.hx, 'FFD8FFE00010');
 });
