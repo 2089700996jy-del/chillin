@@ -21,7 +21,7 @@ import { runOutreachChecks } from './bot-outreach.js';
 import { runReminderChecks } from './bot-reminders.js';
 import { runMorningWeatherCare } from './bot-weather.js';
 import { runAutoResume } from './agent-scheduler.js';
-import { recordTaskOutcome, cleanupOpsHistory } from './ops-tasks.js';
+import { recordTaskOutcome, cleanupOpsHistory, checkDataConsistency } from './ops-tasks.js';
 
 /** 每分钟触发的那条 cron 表达式，与 wrangler.toml 保持一致 */
 export const CLAW_CRON = '* * * * *';
@@ -71,6 +71,11 @@ export async function runHourlyMaintenance(env, options = {}) {
         ['ops history retention', async () => {
             const r = await cleanupOpsHistory(env.DB, nowMs);
             console.log('[ops] retention cleanup: runs=' + r.runsDeleted + ' events=' + r.eventsDeleted + ' deliveries=' + r.deliveriesDeleted);
+            return r;
+        }],
+        ['data consistency check', async () => {
+            const r = await checkDataConsistency(env.DB, nowMs);
+            if (!r.ok) console.warn('[ops] consistency issues:', JSON.stringify(r.issues));
             return r;
         }]
     ];

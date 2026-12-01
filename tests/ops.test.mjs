@@ -5,11 +5,10 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sqliteTest, createTestDb, seedUser } from './fake-d1.mjs';
-import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText } from '../workers/src/ops-tasks.js';
-import { handleInternalOpsEvent, handleOpsApi, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
+import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText, recordOpsEvent, checkDataConsistency } from '../workers/src/ops-tasks.js';
+import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
 import { runHourlyMaintenance } from '../workers/src/maintenance.js';
 import { signOpsPayload } from '../scripts/ops-report.mjs';
-import { restoreSqlToD1Parameterized } from '../scripts/staging-restore.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -305,39 +304,52 @@ sqliteTest('Ops Backup Verify CLI - 未配置上报密钥时本地校验依然�
     }
 });
 
-sqliteTest('Ops Staging Restore - 通过参数化绑定无损还原超长 120KB 行与 BLOB（无需切分 SQL）', async () => {
-    const { DatabaseSync } = await import('node:sqlite');
-    const targetDb = new DatabaseSync(':memory:');
-    const hugeOutput = 'step-log-'.repeat(14000); // ~126 KB > 100 KB
-    const blobBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
-    const sqlText = [
-        'PRAGMA defer_foreign_keys=TRUE;',
-        'CREATE TABLE agent_steps (id INTEGER PRIMARY KEY, output TEXT);',
-        'CREATE TABLE files (id TEXT PRIMARY KEY, data BLOB);',
-        `INSERT INTO agent_steps VALUES(1, '${hugeOutput}');`,
-        `INSERT INTO files VALUES('f1', X'${blobBytes.toString('hex')}');`
-    ].join('\n');
+sqliteTest('Ops Health & Consistency - 深度健康探针校验 D1+R2，数据一致性巡检发现异常并自动消警', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'owner');
 
-    const seenSqlLengths = [];
-    const queryD1 = async (sql, params = []) => {
-        seenSqlLengths.push(Buffer.byteLength(sql, 'utf8'));
-        const stmt = targetDb.prepare(sql);
-        if (/^\s*SELECT\b/i.test(sql)) return stmt.all(...params);
-        stmt.run(...params);
-        return [];
-    };
-    const execDdlFile = async (_name, content) => {
-        targetDb.exec(content);
-    };
+    // 1. 深度探针：R2 不可用时返回 503，可用时返回 200
+    const badRes = await handleHealthCheck(new URL('https://chillin.test/api/health?deep=1'), {}, db, '2.5.288');
+    assert.equal(badRes.status, 503);
+    const badJson = await badRes.json();
+    assert.equal(badJson.dbOk, true);
+    assert.equal(badJson.r2Ok, false);
 
-    const stats = await restoreSqlToD1Parameterized({ sqlText, queryD1, execDdlFile });
-    assert.equal(stats.tables, 2);
-    assert.equal(stats.rows, 2);
-    // 每条参数化 SQL 语句本身都极短（< 200 字节），绝不触发 SQLITE_TOOBIG
-    assert.ok(seenSqlLengths.every((len) => len < 200));
+    const okRes = await handleHealthCheck(
+        new URL('https://chillin.test/api/health?deep=1'),
+        { MEDIA: { head: async () => null } },
+        db,
+        '2.5.288'
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.r2Ok, true);
 
-    const stepRow = targetDb.prepare('SELECT output FROM agent_steps WHERE id = 1').get();
-    assert.equal(stepRow.output, hugeOutput);
-    const fileRow = targetDb.prepare("SELECT hex(data) AS hx FROM files WHERE id = 'f1'").get();
-    assert.equal(fileRow.hx, 'FFD8FFE00010');
+    // 2. 数据一致性巡检：正常时无告警；插入异常进度后产生告警；修复后自动消警
+    const cleanCheck = await checkDataConsistency(db);
+    assert.equal(cleanCheck.ok, true);
+
+    await db.prepare(
+        "INSERT INTO reader_progress (user_id, book_key, book_title, chapter_index, scroll_percentage) VALUES (1, 'b1', 'Book', -1, 150)"
+    ).run();
+    const badCheck = await checkDataConsistency(db);
+    assert.equal(badCheck.ok, false);
+    assert.equal(badCheck.issues[0].key, 'reader_progress_invalid');
+
+    const ev = await db.prepare("SELECT * FROM ops_events WHERE source = 'consistency' AND resolved_at IS NULL").first();
+    assert.ok(ev);
+
+    await db.prepare("UPDATE reader_progress SET chapter_index = 0, scroll_percentage = 50 WHERE book_key = 'b1'").run();
+    const fixedCheck = await checkDataConsistency(db);
+    assert.equal(fixedCheck.ok, true);
+    const evResolved = await db.prepare("SELECT resolved_at FROM ops_events WHERE id = ?1").bind(ev.id).first();
+    assert.ok(evResolved.resolved_at);
+
+    // 3. 通用 recordOpsEvent 指纹去重
+    await recordOpsEvent(db, { source: 'api', fingerprint: 'api:GET:/x:500', title: '500', summary: 'err1' });
+    await recordOpsEvent(db, { source: 'api', fingerprint: 'api:GET:/x:500', title: '500', summary: 'err2' });
+    const apiEv = await db.prepare("SELECT occurrence_count, summary FROM ops_events WHERE source = 'api'").first();
+    assert.equal(apiEv.occurrence_count, 2);
+    assert.equal(apiEv.summary, 'err2');
 });

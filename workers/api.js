@@ -63,7 +63,8 @@ import { handleBotProfileApi } from './src/bot-memory.js';
 import { handleBotPreferencesApi } from './src/bot-preferences.js';
 import { handleBotOutreachApi } from './src/bot-outreach.js';
 import { runScheduled } from './src/maintenance.js';
-import { handleInternalOpsEvent, handleOpsApi } from './src/ops.js';
+import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck } from './src/ops.js';
+import { recordOpsEvent } from './src/ops-tasks.js';
 
 /** Keep in sync with js/version.js — used by PWA update probe (bypasses Pages CDN). */
 const APP_VERSION = '2.5.288';
@@ -84,20 +85,9 @@ async function router(path, method, request, env, ctx) {
         );
     }
 
-    // 健康检查：供 uptime 监控 / 手动排查使用（只暴露版本与数据库可达性）
+    // 健康检查：供 uptime 监控 / 手动排查使用（默认快检 D1；?deep=1 额外校验核心表与 R2 可达性）
     if (path === '/api/health' && method === 'GET') {
-        let dbOk = true;
-        try {
-            await db.prepare('SELECT 1 AS ok').first();
-        } catch (err) {
-            dbOk = false;
-            console.error('[health] database probe failed:', err);
-        }
-        return jsonResponse(
-            { ok: dbOk, version: APP_VERSION, time: new Date().toISOString() },
-            dbOk ? 200 : 503,
-            { 'Cache-Control': 'no-store, no-cache, must-revalidate', 'CDN-Cache-Control': 'no-store' }
-        );
+        return handleHealthCheck(url, env, db, APP_VERSION);
     }
 
     if (path === '/api/push/subscribe' && method === 'POST') {
@@ -224,9 +214,28 @@ export default {
         if (tooLarge) return withCors(tooLarge, request);
 
         try {
-            return withCors(await router(path, method, request, env, ctx), request);
+            const res = await router(path, method, request, env, ctx);
+            if (res && res.status >= 500 && path !== '/api/health' && ctx && typeof ctx.waitUntil === 'function') {
+                ctx.waitUntil(recordOpsEvent(env.DB, {
+                    source: 'api',
+                    severity: 'error',
+                    fingerprint: `api:${method}:${path}:${res.status}`,
+                    title: `API ${res.status} 异常 (${method} ${path})`,
+                    summary: `HTTP ${res.status} on ${method} ${path}`
+                }));
+            }
+            return withCors(res, request);
         } catch (err) {
             console.error('[api] unhandled error:', err);
+            if (ctx && typeof ctx.waitUntil === 'function') {
+                ctx.waitUntil(recordOpsEvent(env.DB, {
+                    source: 'api',
+                    severity: 'critical',
+                    fingerprint: `api:unhandled:${method}:${path}`,
+                    title: `Worker 未捕获异常 (${method} ${path})`,
+                    summary: err && err.message ? err.message : String(err)
+                }));
+            }
             return withCors(jsonResponse({ error: '服务器内部错误' }, 500), request);
         }
     },

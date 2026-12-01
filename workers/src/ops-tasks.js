@@ -209,3 +209,89 @@ export async function cleanupOpsHistory(db, nowMs = Date.now()) {
         return { runsDeleted: 0, eventsDeleted: 0, deliveriesDeleted: 0 };
     }
 }
+
+/**
+ * 通用运维异常/告警事件写入（按 source + fingerprint 去重聚合，保留最新发生时间）。
+ * 供 API 5xx、外部上游失败、数据一致性巡检复用，绝不抛出阻断主流程。
+ */
+export async function recordOpsEvent(db, {
+    source,
+    taskKey = null,
+    severity = 'error',
+    fingerprint,
+    title,
+    summary = '',
+    details = null,
+    nowMs = Date.now()
+}) {
+    if (!db || !source || !fingerprint || !title) return false;
+    const nowIso = new Date(nowMs).toISOString();
+    const safeTitle = sanitizeOpsText(title, 160);
+    const safeSummary = sanitizeOpsText(summary, 400);
+    const detailsJson = details ? sanitizeOpsText(JSON.stringify(details), 1200) : null;
+    try {
+        const existing = await db.prepare(
+            'SELECT id, occurrence_count FROM ops_events WHERE source = ?1 AND fingerprint = ?2 AND resolved_at IS NULL ORDER BY id DESC LIMIT 1'
+        ).bind(source, fingerprint).first();
+        if (existing) {
+            await db.prepare(
+                'UPDATE ops_events SET occurrence_count = ?1, last_seen_at = ?2, summary = ?3, details_json = COALESCE(?4, details_json) WHERE id = ?5'
+            ).bind(Number(existing.occurrence_count || 1) + 1, nowIso, safeSummary, detailsJson, existing.id).run();
+        } else {
+            await db.prepare(`
+                INSERT INTO ops_events (
+                    source, task_key, severity, fingerprint, title, summary,
+                    occurrence_count, first_seen_at, last_seen_at, details_json
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8)
+            `).bind(source, taskKey, severity, fingerprint, safeTitle, safeSummary, nowIso, detailsJson).run();
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * 业务数据一致性轻量只读巡检（毫秒级，无异常时不写 D1）。
+ * 覆盖：files 元数据完整性、reader_progress 异常范围、核心资产孤儿 user_id。
+ */
+export async function checkDataConsistency(db, nowMs = Date.now()) {
+    if (!db) return { ok: true, issues: [] };
+    const issues = [];
+    const checks = [
+        ['files_missing_size', "SELECT COUNT(*) AS cnt FROM files WHERE r2_key IS NOT NULL AND r2_key != '' AND (size IS NULL OR size <= 0)"],
+        ['reader_progress_invalid', 'SELECT COUNT(*) AS cnt FROM reader_progress WHERE chapter_index < 0 OR scroll_percentage < 0 OR scroll_percentage > 100'],
+        ['weeklies_orphan', 'SELECT COUNT(*) AS cnt FROM weeklies WHERE is_deleted = 0 AND user_id IS NULL'],
+        ['notes_orphan', 'SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0 AND user_id IS NULL'],
+        ['feeds_orphan', 'SELECT COUNT(*) AS cnt FROM quick_feeds WHERE is_deleted = 0 AND user_id IS NULL']
+    ];
+    for (const [key, sql] of checks) {
+        try {
+            const row = await db.prepare(sql).first();
+            const cnt = Number((row && row.cnt) || 0);
+            if (cnt > 0) issues.push({ key, count: cnt });
+        } catch {
+            // 兼容裁剪测试库缺表场景
+        }
+    }
+
+    const nowIso = new Date(nowMs).toISOString();
+    if (issues.length > 0) {
+        await recordOpsEvent(db, {
+            source: 'consistency',
+            severity: 'warn',
+            fingerprint: 'consistency:daily-scan',
+            title: '发现业务数据一致性异常',
+            summary: issues.map((i) => `${i.key}=${i.count}`).join(', '),
+            details: { issues },
+            nowMs
+        });
+    } else {
+        try {
+            await db.prepare(
+                "UPDATE ops_events SET resolved_at = ?1 WHERE source = 'consistency' AND fingerprint = 'consistency:daily-scan' AND resolved_at IS NULL"
+            ).bind(nowIso).run();
+        } catch { /* ignore */ }
+    }
+    return { ok: issues.length === 0, issues };
+}

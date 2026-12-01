@@ -1,0 +1,35 @@
+name: Uptime Probe
+
+# 独立于 Chillin Worker 的外部可用性探活：每 30 分钟检查 Pages 首页与 Worker 深度健康接口（D1 + R2）。
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime-probe
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Probe Pages & Worker deep health (D1 + R2)
+        run: |
+          node -e '
+            async function check() {
+              const pagesRes = await fetch("https://chillin-bfc.pages.dev/", { redirect: "follow" });
+              if (!pagesRes.ok) throw new Error(`Pages HTTP ${pagesRes.status}`);
+
+              const apiRes = await fetch("https://chillin-api.2089700996jy.workers.dev/api/health?deep=1");
+              const data = await apiRes.json().catch(() => null);
+              if (!apiRes.ok || !data || data.ok !== true || data.dbOk !== true || data.r2Ok !== true) {
+                throw new Error(`Worker health check failed: HTTP ${apiRes.status} ${JSON.stringify(data)}`);
+              }
+              console.log("Uptime OK:", JSON.stringify({ version: data.version, gitSha: data.gitSha, dbOk: data.dbOk, r2Ok: data.r2Ok }));
+            }
+            check().catch((err) => { console.error(err.message); process.exit(1); });
+          '

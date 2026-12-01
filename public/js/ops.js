@@ -82,7 +82,7 @@ function renderTasksSection(data) {
         ? tasks.map((t) => `
             <tr>
                 <td><strong>${escapeHtml(t.display_name || t.task_key)}</strong><br><span class="ops-muted">${escapeHtml(t.task_key)}</span></td>
-                <td><span class="ops-pill ${badgeClass(t.status)}">${escapeHtml(t.status)}</span>${t.heartbeatStale ? ' <span class="ops-pill ops-pill--warn">心跳延迟</span>' : ''}</td>
+                <td><span class="ops-pill ${badgeClass(t.status)}">${escapeHtml(t.status)}</span>${t.heartbeatStale ? ' <span class="ops-pill ops-pill--warn">心跳延迟</span>' : ''}${t.nearTimeout ? ' <span class="ops-pill ops-pill--warn">接近超时</span>' : ''}</td>
                 <td>${escapeHtml(fmtTime(t.last_heartbeat_at))}</td>
                 <td>${escapeHtml(fmtTime(t.last_success_at))}</td>
                 <td>${t.consecutive_failures ? `<strong class="ops-err-text">${escapeHtml(String(t.consecutive_failures))} 次</strong> (${escapeHtml(fmtTime(t.last_failure_at))})` : '0'}</td>
@@ -161,10 +161,40 @@ function renderTaskRunsSection(runs) {
     `;
 }
 
+function renderUsageAndProtection(data) {
+    const u = data.usage || null;
+    const bv = data.backups && data.backups.backupVerify;
+    const mb = u ? (u.filesBytes / (1024 * 1024)).toFixed(2) : '—';
+    return `
+        <div class="ops-card">
+            <div class="ops-card-head">
+                <h3 class="ops-card-title">资产用量与数据保护</h3>
+                <span class="ops-pill ops-pill--ok">D1 Time Travel (30 天)</span>
+            </div>
+            <div class="ops-sha-grid">
+                <div class="ops-sha-box">
+                    <span class="ops-sha-label">D1 核心资产</span>
+                    <span class="ops-sha-code">${u ? `周记 ${u.weeklies} · 笔记 ${u.notes} · 随手记 ${u.feeds}` : '暂无统计'}</span>
+                    <span class="ops-sha-meta">今日 Agent 运行 ${u ? u.agentRunsToday : 0} 次 · 迁移前自动记录 Time Travel 锚点</span>
+                </div>
+                <div class="ops-sha-box">
+                    <span class="ops-sha-label">R2 媒体与书库（chillin-media）</span>
+                    <span class="ops-sha-code">${u ? `${u.files} 个文件 (${mb} MB) · ${u.books} 本书` : '暂无统计'}</span>
+                    <span class="ops-sha-meta">个人上传图片（uploads/）为核心不可替代资产</span>
+                </div>
+                <div class="ops-sha-box">
+                    <span class="ops-sha-label">最近本地备份校验（按需）</span>
+                    <span class="ops-pill ${badgeClass(bv ? bv.status : 'muted')}">${bv ? escapeHtml(bv.status) : '按需执行'}</span>
+                    <span class="ops-sha-meta">${bv ? `${escapeHtml(bv.backup_id || '')} · ${escapeHtml(fmtTime(bv.completed_at))}` : 'D1 已启用 30 天时间点恢复；高风险变更可用 npm run backup:full'}</span>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
 function renderCiAndBackups(data) {
     const qaList = (data.qa && data.qa.history) || [];
     const depList = (data.deployments && data.deployments.history) || [];
-    const b = data.backups || {};
 
     const qaRows = qaList.length
         ? qaList.map((q) => {
@@ -192,11 +222,8 @@ function renderCiAndBackups(data) {
         }).join('')
         : '<tr><td colspan="5" class="ops-empty">暂无 Worker 部署记录</td></tr>';
 
-    const bv = b.backupVerify;
-    const rd = b.restoreDrill;
-    const sr = b.stagingRestore;
-
     return `
+        ${renderUsageAndProtection(data)}
         <div class="ops-grid-2">
             <div class="ops-card">
                 <div class="ops-card-head"><h3 class="ops-card-title">跨仓 QA 测试历史</h3></div>
@@ -214,28 +241,6 @@ function renderCiAndBackups(data) {
                         <thead><tr><th>SHA / 版本</th><th>结论</th><th>完成时间</th><th>摘要</th><th>链接</th></tr></thead>
                         <tbody>${depRows}</tbody>
                     </table>
-                </div>
-            </div>
-        </div>
-        <div class="ops-card">
-            <div class="ops-card-head">
-                <h3 class="ops-card-title">备份校验与恢复验证（严格区分真实与模拟）</h3>
-            </div>
-            <div class="ops-sha-grid">
-                <div class="ops-sha-box">
-                    <span class="ops-sha-label">Backup Verified（真实备份包完整性校验）</span>
-                    <span class="ops-pill ${badgeClass(bv ? bv.status : 'incomplete')}">${bv ? escapeHtml(bv.status) : '暂无真实校验回传'}</span>
-                    <span class="ops-sha-meta">${bv ? `${escapeHtml(bv.backup_id || '')} · ${escapeHtml(bv.summary || '')} · ${escapeHtml(fmtTime(bv.completed_at))}` : '可通过 npm run backup:verify -- <dir> --report-to-ops 上报'}</span>
-                </div>
-                <div class="ops-sha-box">
-                    <span class="ops-sha-label">Restore Drill（恢复流程回归演练 · 模拟数据）</span>
-                    <span class="ops-pill ${badgeClass(rd ? rd.status : 'incomplete')}">${rd ? escapeHtml(rd.status) : '暂无演练回传'}</span>
-                    <span class="ops-sha-meta">${rd ? `仅模拟数据演练 · ${escapeHtml(rd.summary || '')} · ${escapeHtml(fmtTime(rd.completed_at))}` : '每周一自动演练，不代表生产备份可恢复'}</span>
-                </div>
-                <div class="ops-sha-box">
-                    <span class="ops-sha-label">Staging Restore（隔离环境真实恢复验证）</span>
-                    <span class="ops-pill ${badgeClass(sr ? sr.status : 'not_verified')}">${sr && sr.status !== 'not_verified' ? escapeHtml(sr.status) : '尚未验证'}</span>
-                    <span class="ops-sha-meta">${sr && sr.summary ? escapeHtml(sr.summary) : '真实环境恢复验证尚未完成'}</span>
                 </div>
             </div>
         </div>

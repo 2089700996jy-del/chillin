@@ -60,6 +60,14 @@ function checkRemoteMigrations() {
     }
     console.error('\n✖ 远端 D1 仍有未应用的迁移，已阻止发布：');
     for (const file of pending) console.error('   - ' + file);
+    try {
+        const ttOut = execSync('npx wrangler d1 time-travel info chillin-db 2>&1', { encoding: 'utf8' });
+        const bm = ttOut.match(/--bookmark=([0-9a-f-]+)/i);
+        if (bm) {
+            console.error('\n📌 当前 D1 Time Travel 安全锚点：' + bm[1]);
+            console.error('   若迁移异常需要回滚：npx wrangler d1 time-travel restore chillin-db --bookmark=' + bm[1]);
+        }
+    } catch { /* 离线或无凭据时跳过 Time Travel 锚点提示 */ }
     console.error('\n  请先执行：npx wrangler d1 migrations apply DB --remote\n');
     process.exit(1);
 }

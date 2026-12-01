@@ -431,6 +431,51 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
     return jsonResponse({ ok: true, deliveryId, eventType }, 200);
 }
 
+/** 公开健康检查：默认快检 D1；?deep=1 额外校验核心表可读与 R2 绑定可达性 */
+export async function handleHealthCheck(url, env, db, appVersion) {
+    const deep = url && url.searchParams && url.searchParams.get('deep') === '1';
+    const runtime = getRuntimeMetadata(env, appVersion);
+    let dbOk = true;
+    let r2Ok = deep ? true : null;
+
+    try {
+        await db.prepare('SELECT 1 AS ok').first();
+        if (deep) {
+            await db.prepare('SELECT COUNT(*) AS cnt FROM users').first();
+        }
+    } catch (err) {
+        dbOk = false;
+        console.error('[health] database probe failed:', err);
+    }
+
+    if (deep) {
+        if (!env || !env.MEDIA || typeof env.MEDIA.head !== 'function') {
+            r2Ok = false;
+        } else {
+            try {
+                await env.MEDIA.head('__health_probe__');
+            } catch (err) {
+                r2Ok = false;
+                console.error('[health] r2 probe failed:', err);
+            }
+        }
+    }
+
+    const ok = dbOk && (r2Ok !== false);
+    return jsonResponse(
+        {
+            ok,
+            dbOk,
+            ...(deep ? { r2Ok } : {}),
+            version: appVersion,
+            gitSha: runtime.gitSha,
+            time: new Date().toISOString()
+        },
+        ok ? 200 : 503,
+        { 'Cache-Control': 'no-store, no-cache, must-revalidate', 'CDN-Cache-Control': 'no-store' }
+    );
+}
+
 /** 鉴权后的运维总览与明细接口 */
 export async function handleOpsApi(path, method, url, env, db, userId, appVersion) {
     if (!isOpsAuthorized(userId, env)) {
@@ -481,8 +526,33 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
         const tasks = ((tasksRes && tasksRes.results) || []).map((t) => {
             const hbMs = t.last_heartbeat_at ? Date.parse(t.last_heartbeat_at) : 0;
             const heartbeatStale = Boolean(hbMs && Number.isFinite(hbMs) && (nowMs - hbMs > staleThresholdMs));
-            return { ...t, heartbeatStale };
+            const nearTimeout = Number(t.last_duration_ms || 0) >= 50000;
+            return { ...t, heartbeatStale, nearTimeout };
         });
+
+        let usage = null;
+        try {
+            const [gardenRow, filesRow, todayRow] = await Promise.all([
+                db.prepare(`SELECT
+                    (SELECT COUNT(*) FROM weeklies WHERE is_deleted = 0) AS weeklies,
+                    (SELECT COUNT(*) FROM notes WHERE is_deleted = 0) AS notes,
+                    (SELECT COUNT(*) FROM quick_feeds WHERE is_deleted = 0) AS feeds,
+                    (SELECT COUNT(*) FROM reader_books WHERE is_deleted = 0) AS books`).first(),
+                db.prepare('SELECT COUNT(*) AS files, COALESCE(SUM(size), 0) AS filesBytes FROM files WHERE r2_key IS NOT NULL').first(),
+                db.prepare("SELECT COUNT(*) AS agentRunsToday FROM agent_runs WHERE date(created_at) = date('now', '+8 hours')").first()
+            ]);
+            usage = {
+                weeklies: Number((gardenRow && gardenRow.weeklies) || 0),
+                notes: Number((gardenRow && gardenRow.notes) || 0),
+                feeds: Number((gardenRow && gardenRow.feeds) || 0),
+                books: Number((gardenRow && gardenRow.books) || 0),
+                files: Number((filesRow && filesRow.files) || 0),
+                filesBytes: Number((filesRow && filesRow.filesBytes) || 0),
+                agentRunsToday: Number((todayRow && todayRow.agentRunsToday) || 0)
+            };
+        } catch {
+            usage = null;
+        }
 
         const qaRuns = (qaRes && qaRes.results) || [];
         const deployments = (deployRes && deployRes.results) || [];
@@ -500,6 +570,7 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
             runtime,
             consistency,
             heartbeatIntervalMs,
+            usage,
             tasks,
             recentTaskRuns: (runsRes && runsRes.results) || [],
             events: (eventsRes && eventsRes.results) || [],
