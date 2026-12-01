@@ -17,7 +17,7 @@
    * 如确需引入外部安全库（例如 DOMPurify），必须**自托管**于 `public/vendor/`（现为 `public/vendor/dompurify.min.js` 3.1.7，其 SHA-384 已与官方发布版本逐一比对），**严禁依赖任何第三方 CDN**——`public/_headers` 的 CSP `script-src` 只放行 `'self'` 与三个内联脚本的 sha256 白名单，引入 CDN 会让脚本被浏览器直接拒绝执行；
    * 杜绝在 `package.json` 中随意添加客户端运行时 `dependencies`。
    * **首屏体积预算**：`public/` 下 JS 合计 gzip ≤ 260 KB（为后续功能持续迭代与健全错误处理预留充足空间）、CSS 合计 gzip ≤ 58 KB，废除单文件 20 KB gzip 死线以鼓励高内聚与完善防御性代码，由 `tests/architecture.test.mjs` 机器校验。
-3. **前端模块划分 (`public/js/` 共 30 个 ESM 模块)**：
+3. **前端模块划分 (`public/js/` 共 31 个 ESM 模块)**：
    * 前端模块按业务领域清晰解耦（`auth.js` 聚焦会话鉴权与安全设置，`bot-claw-ui.js` 独立负责微信伴侣 Bot 扫码绑定、状态轮询与主动关怀 UI）。
 
 ---
@@ -83,7 +83,9 @@
 | [`workers/src/bot-media.js`](../../workers/src/bot-media.js) | Bot 图片接入 | 微信图片消息解析与下载；明文魔数嗅探失败时采用 AES-128-ECB + PKCS7 解密；支持直链与授权参数等多形态地址逐组探测；魔数验证成功后写入 R2 并存入 `bot_pending_media` 待存位（60 分钟过期）；回「记录」才落随手记；存图与视觉识别并行。 |
 | [`workers/src/bot-vision.js`](../../workers/src/bot-vision.js) | Bot 看图（Vision） | 将微信图片交付多模态模型换取中文描述；独立 `VISION_API_KEY`（缺省回落 `LLM_API_KEY`），8 秒超时，描述压平截断 120 字并过 `moderateText`；无密钥/失败/拦截时返回空串，不阻断存图与主回复。 |
 | [`workers/src/bot-links.js`](../../workers/src/bot-links.js) | Bot 链接速览（小宇宙） | 服务端解析小宇宙单集/播客页元数据（优先 `__NEXT_DATA__`，回落 og/title），封面转存 R2；卡片存入 `bot_pending_media` 待存位，用户回「记录」落随手记；出站严格遵循域名白名单（`xiaoyuzhoufm.com` / `xyzcdn.net`）、https/443、手动跟随重定向、6s 超时、截断限制；直连 403 时若配置 `LINK_READER_API_KEY` 则可选走第三方代读。 |
-| [`workers/src/maintenance.js`](../../workers/src/maintenance.js) | 定时任务编排 | 按 Cron 表达式分流：`* * * * *` 只跑 ClawBot 长轮询，`13 * * * *` 跑小时级维护（UGC 扫描、会话清理、限流清理、备份保留、审计保留）。 |
+| [`workers/src/maintenance.js`](../../workers/src/maintenance.js) | 定时任务编排 | 按 Cron 表达式分流：`* * * * *` 跑提醒/关怀/ClawBot 长轮询与 Agent 续跑，`13 * * * *` 跑小时级维护（UGC 扫描、会话清理、限流清理、备份保留、审计保留、运维历史清理）。 |
+| [`workers/src/ops-tasks.js`](../../workers/src/ops-tasks.js) | 运维任务状态与去重 | Cron 15 分钟心跳节流（空轮询不写明细）、连续故障指纹去重与自动消警、低频维护部分失败聚合与历史清理。 |
+| [`workers/src/ops.js`](../../workers/src/ops.js) | 运维事件接收与三元校验 | `POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签与防重放；运行时 SHA 读取、`GET /api/ops/overview` 三元 SHA 一致性比对。 |
 
 ---
 

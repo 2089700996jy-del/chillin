@@ -1,10 +1,12 @@
-# UI 体验与 Apple HIG 视觉设计规范 (UI & Style Rule)
+# UI 体验与双端视觉隔离规范 (UI & Style Rule)
 
-> 本规范约束前端页面的视觉系统、CSS 变量、Apple iOS HIG 触控反馈动效与无障碍交互体验。
+> **双端作用域边界（强制）**：
+> - **移动端（`<= 768px` 与 `html.ios-pwa`）**：继续严格遵循下方 Apple iOS HIG / Inset Grouped 视觉与触控规范，**桌面端改版不得连带改动移动端**。
+> - **桌面 Web 端（`>= 769px`）**：**解除 Apple HIG 样式锁定**，允许独立设计与演进（可参考 `.agents/skills/gemini-frontend-design/SKILL.md`，但仍需遵守系统深浅主题变量、`public/_headers` CSP 与 `setHtml()` Trusted Types 安全要求）。
 
 ---
 
-## 1. 核心设计语言：Apple HIG 与 Inset Grouped 标准
+## 1. 移动端核心设计语言：Apple HIG 与 Inset Grouped 标准
 
 1. **容器卡片 (Inset Grouped)**：
    * 所有卡片（周记、随手记、笔记、书签、提示词、阅读书架）统一遵循 iOS Inset Grouped 设计标准；
