@@ -1676,7 +1676,7 @@ integration('ClawBot - 成功拉到信就擦掉历史 last_error，并把 last_p
     await db.prepare("INSERT INTO bot_claw_accounts (user_id, status, bot_token, baseurl, ilink_bot_id, ilink_user_id, last_poll_at) VALUES (2, 'bound', 'T2', 'https://ilinkai.weixin.qq.com', 'bot2@im.bot', 'u2', '2026-11-16 09:00:00')").run();
     await db.prepare("INSERT INTO bot_claw_accounts (user_id, status, bot_token, baseurl, ilink_bot_id, ilink_user_id, last_poll_at) VALUES (3, 'bound', 'T3', 'https://ilinkai.weixin.qq.com', 'bot3@im.bot', 'u3', NULL)").run();
     const st2 = stubFetch({ '/ilink/bot/getupdates': () => ({ json: { ret: 0, get_updates_buf: '', msgs: [] } }) });
-    await pollClawAccounts({}, db, st2.impl, { budgetMs: 0 });
+    await pollClawAccounts({}, db, st2.impl, { budgetMs: 0, nowMs: 0 });
     const updateCalls = st2.calls.filter(c => c.url.includes('/ilink/bot/getupdates'));
     const polledTokens = updateCalls.map(c => (c.init && c.init.headers && c.init.headers.Authorization || '').replace('Bearer ', ''));
     assert.deepEqual(polledTokens, ['T3', 'T2'], '未轮询过的账号 3 和更早的账号 2 必须优先轮询');
