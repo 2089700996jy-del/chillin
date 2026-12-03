@@ -369,6 +369,7 @@ export async function runScheduled(env, event, pollOptions, ctx) {
                 try {
                     const r = await pollClawAccounts(env, db, undefined, opts) || {};
                     const errors = Number(r.errors || 0);
+                    const lockErrors = Number(r.lockErrors || 0);
                     await safeRecordTask(db, env, {
                         taskKey: 'bot_claw_poll',
                         taskGroup: 'minute_cron',
@@ -381,10 +382,10 @@ export async function runScheduled(env, event, pollOptions, ctx) {
                         durationMs: Date.now() - t0,
                         nowMs: scheduledMs,
                         summary: errors > 0
-                            ? `轮询异常 accounts=${r.accounts} errors=${errors}`
+                            ? `轮询异常 accounts=${r.accounts} errors=${errors} lockErrors=${lockErrors}`
                             : `accounts=${r.accounts || 0} polls=${r.polls || 0} overlapSkipped=${r.skippedOverlap || 0}`,
                         error: errors > 0 ? (r.lastError || `轮询失败 ${errors} 个账号`) : null,
-                        metrics: { accounts: r.accounts || 0, errors, polls: r.polls || 0, skippedOverlap: r.skippedOverlap || 0 }
+                        metrics: { accounts: r.accounts || 0, errors, lockErrors, polls: r.polls || 0, skippedOverlap: r.skippedOverlap || 0 }
                     });
                 } catch (err) {
                     console.error('[scheduled] bot poll failed:', err);

@@ -438,3 +438,260 @@ sqliteTest('Ops Cron Optimization - Agent 缺密钥/禁用记为 skipped/disable
     assert.equal(inc.scanned, 1);
     assert.equal(inc.quarantined, 1);
 });
+
+sqliteTest('Ops Events - 字段校验前置、D1 batch 原子回滚与 delivery_id 载荷校验', async () => {
+    const db = await createTestDb();
+    const env = {
+        CHILLIN_GIT_SHA: SHA_A,
+        CHILLIN_ENV: 'production',
+        OPS_WEBHOOK_SECRET_QA: 'qa-secret-123'
+    };
+
+    // 1. 非法 QA 事件（缺失 chillinSha）返回 400 且绝不占用 delivery_id
+    const invalidReq = makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-retry-delivery-1',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '9001',
+            chillinSha: 'not-a-sha',
+            conclusion: 'success'
+        }
+    });
+    assert.equal((await handleInternalOpsEvent(invalidReq, env, db)).status, 400);
+    const leaked = await db.prepare("SELECT * FROM ops_event_deliveries WHERE delivery_id = 'qa-retry-delivery-1'").first();
+    assert.equal(leaked, null, '字段校验失败不得写入 ops_event_deliveries');
+
+    // 2. 业务表写入失败（事务原子回滚）后不得遗留 delivery_id，后续合法重试可成功落库
+    const validReq = makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-retry-delivery-1',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '9001',
+            chillinSha: SHA_A,
+            conclusion: 'success',
+            passedCount: 10,
+            failedCount: 0,
+            skippedCount: 0
+        }
+    });
+    const origBatch = db.batch.bind(db);
+    let failOnce = true;
+    db.batch = async (stmts) => {
+        if (failOnce) {
+            failOnce = false;
+            throw new Error('D1_ERROR: simulated transient write failure');
+        }
+        return origBatch(stmts);
+    };
+    await assert.rejects(() => handleInternalOpsEvent(validReq.clone(), env, db), /simulated transient write failure/);
+    const afterRollback = await db.prepare("SELECT * FROM ops_event_deliveries WHERE delivery_id = 'qa-retry-delivery-1'").first();
+    assert.equal(afterRollback, null, 'batch 失败后不得留下孤儿 delivery_id 阻塞重试');
+
+    const retryRes = await handleInternalOpsEvent(validReq.clone(), env, db);
+    assert.equal(retryRes.status, 200);
+    const qaRow = await db.prepare("SELECT run_id, conclusion FROM ops_qa_runs WHERE run_id = '9001'").first();
+    assert.equal(qaRow.conclusion, 'success');
+
+    // 3. 相同 delivery_id + 相同载荷：幂等返回 duplicate: true，不重复生成业务行
+    const dupRes = await handleInternalOpsEvent(validReq.clone(), env, db);
+    const dupBody = await dupRes.json();
+    assert.equal(dupRes.status, 200);
+    assert.equal(dupBody.duplicate, true);
+    const qaCount = await db.prepare("SELECT COUNT(*) AS cnt FROM ops_qa_runs WHERE run_id = '9001'").first();
+    assert.equal(qaCount.cnt, 1);
+
+    // 4. 相同 delivery_id + 不同载荷：明确 409 拒绝，不得当作正常重复事件
+    const tamperedReq = makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-retry-delivery-1',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '9001',
+            chillinSha: SHA_A,
+            conclusion: 'failure'
+        }
+    });
+    const conflictRes = await handleInternalOpsEvent(tamperedReq, env, db);
+    assert.equal(conflictRes.status, 409);
+});
+
+sqliteTest('Ops QA Latest - latestRun 与 latestSuccessfulRun 严格分离且不被旧成功覆盖', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'owner');
+    const env = {
+        CHILLIN_GIT_SHA: SHA_B,
+        CHILLIN_DEPLOYED_AT: '2026-12-03T02:00:00Z',
+        CHILLIN_ENV: 'production',
+        OPS_WEBHOOK_SECRET_QA: 'qa-secret-123',
+        OPS_WEBHOOK_SECRET_DEPLOY: 'deploy-secret-456'
+    };
+
+    // 部署记录已是新 SHA_B
+    const depRes = await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_DEPLOY,
+        keyId: 'deploy',
+        deliveryId: 'dep-b-001',
+        payload: {
+            eventType: 'worker.deployment.completed',
+            repository: '2089700996jy-del/chillin',
+            runId: '700',
+            chillinSha: SHA_B,
+            appVersion: '2.5.288',
+            conclusion: 'success'
+        }
+    }), env, db);
+    assert.equal(depRes.status, 200, '部署事件应写入成功');
+
+    // 1. 旧版 SHA_A 成功，新版 SHA_B started：面板 latestRun 必须是 SHA_B (started)，且一致性不能为 consistent
+    assert.equal((await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-old-ok',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '701',
+            chillinSha: SHA_A,
+            conclusion: 'success',
+            startedAt: '2026-12-03T01:00:00Z',
+            completedAt: '2026-12-03T01:05:00Z'
+        }
+    }), env, db)).status, 200);
+
+    assert.equal((await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-new-start',
+        payload: {
+            eventType: 'qa.started',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '702',
+            chillinSha: SHA_B,
+            startedAt: '2026-12-03T02:01:00Z'
+        }
+    }), env, db)).status, 200);
+
+    let ov = await (await handleOpsApi('/api/ops/overview', 'GET', new URL('https://chillin.test/api/ops/overview'), env, db, 1, '2.5.288')).json();
+    assert.equal(ov.qa.latestRun.run_id, '702');
+    assert.equal(ov.qa.latestRun.status, 'started');
+    assert.equal(ov.qa.latestSuccessfulRun.run_id, '701');
+    assert.equal(ov.consistency.status, 'warning', '执行中的新 SHA QA 不得被旧成功记录覆盖，也不得标为 consistent');
+
+    // 2. 新版被取消 (cancelled)：不能显示为成功
+    await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-new-cancel',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '702',
+            chillinSha: SHA_B,
+            conclusion: 'cancelled',
+            startedAt: '2026-12-03T02:01:00Z',
+            completedAt: '2026-12-03T02:02:00Z'
+        }
+    }), env, db);
+    ov = await (await handleOpsApi('/api/ops/overview', 'GET', new URL('https://chillin.test/api/ops/overview'), env, db, 1, '2.5.288')).json();
+    assert.equal(ov.qa.latestRun.conclusion, 'cancelled');
+    assert.equal(ov.qa.latestSuccessfulRun.run_id, '701');
+    assert.equal(ov.consistency.status, 'warning');
+
+    // 3. 新版失败 (failure)：面板显示失败
+    await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-new-fail',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '703',
+            chillinSha: SHA_B,
+            conclusion: 'failure',
+            startedAt: '2026-12-03T02:05:00Z',
+            completedAt: '2026-12-03T02:06:00Z'
+        }
+    }), env, db);
+    ov = await (await handleOpsApi('/api/ops/overview', 'GET', new URL('https://chillin.test/api/ops/overview'), env, db, 1, '2.5.288')).json();
+    assert.equal(ov.qa.latestRun.run_id, '703');
+    assert.equal(ov.qa.latestRun.conclusion, 'failure');
+    assert.equal(ov.consistency.status, 'warning');
+
+    // 4. 新版成功 (success)：面板显示成功且三端一致
+    await handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-new-ok',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '704',
+            chillinSha: SHA_B,
+            conclusion: 'success',
+            startedAt: '2026-12-03T02:10:00Z',
+            completedAt: '2026-12-03T02:12:00Z'
+        }
+    }), env, db);
+    ov = await (await handleOpsApi('/api/ops/overview', 'GET', new URL('https://chillin.test/api/ops/overview'), env, db, 1, '2.5.288')).json();
+    assert.equal(ov.qa.latestRun.run_id, '704');
+    assert.equal(ov.qa.latestSuccessfulRun.run_id, '704');
+    assert.equal(ov.consistency.status, 'consistent');
+});
+
+sqliteTest('Ops ClawBot Poll Lock - 真实 D1 故障或生产缺表严禁无锁并发执行', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'u1');
+    await db.prepare("INSERT INTO bot_claw_accounts (id, user_id, status, bot_token, baseurl, ilink_bot_id, ilink_user_id) VALUES (1, 1, 'bound', 'T1', 'https://ilinkai.weixin.qq.com', 'b1', 'u1')").run();
+
+    let externalCalls = 0;
+    const fetchStub = async () => {
+        externalCalls += 1;
+        return new Response(JSON.stringify({ ret: 0, msgs: [], get_updates_buf: '' }), { status: 200 });
+    };
+
+    // 1. 注入 ops_task_state D1 故障：必须中止该账号本轮轮询，不得降级为无锁执行
+    const origPrepare = db.prepare.bind(db);
+    db.prepare = (sql) => {
+        if (String(sql).includes('INTO ops_task_state') && String(sql).includes('ClawBot Poll Lock')) {
+            return {
+                bind: () => ({
+                    run: async () => { throw new Error('D1_ERROR: database I/O timeout'); }
+                })
+            };
+        }
+        return origPrepare(sql);
+    };
+
+    const resErr = await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, fetchStub, { budgetMs: 0, nowMs: 1_796_000_000_000 });
+    assert.equal(externalCalls, 0, 'D1 获取锁异常时严禁无锁降级并发拉取外部微信接口');
+    assert.equal(resErr.lockErrors, 1);
+    assert.equal(resErr.errors, 1);
+
+    // 2. 生产环境下缺少 ops_task_state 表同样不得静默无锁降级
+    db.prepare = (sql) => {
+        if (String(sql).includes('INTO ops_task_state') && String(sql).includes('ClawBot Poll Lock')) {
+            return {
+                bind: () => ({
+                    run: async () => { throw new Error('no such table: ops_task_state'); }
+                })
+            };
+        }
+        return origPrepare(sql);
+    };
+    const resProdMissing = await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, fetchStub, { budgetMs: 0, nowMs: 1_796_000_000_000 });
+    assert.equal(externalCalls, 0, '生产环境缺少锁表严禁无锁降级');
+    assert.equal(resProdMissing.lockErrors, 1);
+
+    // 3. 仅非生产裁剪测试库缺表时允许兼容降级
+    const resDevMissing = await pollClawAccounts({}, db, fetchStub, { budgetMs: 0, nowMs: 1_796_000_000_000 });
+    assert.equal(externalCalls, 1, '非生产裁剪测试库缺表可兼容运行');
+    assert.equal(resDevMissing.lockErrors, 0);
+});

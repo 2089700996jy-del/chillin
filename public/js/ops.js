@@ -39,10 +39,20 @@ function safeUrl(url) {
     return /^https:\/\//i.test(s) ? s : '';
 }
 
+function formatQaStatusText(qa) {
+    if (!qa) return '尚未接入 QA 事件';
+    const raw = String(qa.conclusion || qa.status || '').toLowerCase();
+    const label = raw === 'started'
+        ? '执行中 (started)'
+        : (raw === 'cancelled' ? '已取消 (cancelled)' : (qa.conclusion || qa.status));
+    return `${label} · ${fmtTime(qa.completed_at || qa.started_at)}`;
+}
+
 function renderConsistencyBanner(data) {
     const c = data.consistency || {};
     const r = data.runtime || {};
-    const qa = (data.qa && data.qa.latest) || null;
+    const qa = (data.qa && (data.qa.latestRun || data.qa.latest)) || null;
+    const qaSuccess = (data.qa && data.qa.latestSuccessfulRun) || null;
     const dep = (data.deployments && data.deployments.latest) || null;
 
     return `
@@ -68,7 +78,7 @@ function renderConsistencyBanner(data) {
                 <div class="ops-sha-box">
                     <span class="ops-sha-label">跨仓 QA 测试 SHA</span>
                     <code class="ops-sha-code" title="${escapeHtml((qa && qa.chillin_sha) || '')}">${escapeHtml((qa && qa.chillin_sha) || '暂无 QA 记录')}</code>
-                    <span class="ops-sha-meta">${qa ? `${escapeHtml(qa.conclusion || qa.status)} · ${escapeHtml(fmtTime(qa.completed_at || qa.started_at))}` : '尚未接入 QA 事件'}</span>
+                    <span class="ops-sha-meta">${escapeHtml(formatQaStatusText(qa))}${qaSuccess && (!qa || qaSuccess.id !== qa.id) ? ` · 最近成功: ${escapeHtml(shortSha(qaSuccess.chillin_sha))}` : ''}</span>
                 </div>
             </div>
         </div>

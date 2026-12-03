@@ -263,18 +263,15 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
     const nowIso = new Date(nowMs).toISOString();
     const payloadHash = await sha256Hex(rawBody);
 
-    try {
-        await db.prepare(`
-            INSERT INTO ops_event_deliveries (delivery_id, event_type, source, signature_key_id, payload_sha256, received_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-        `).bind(deliveryId, eventType, rule.source, keyIdHeader || rule.source, payloadHash, nowIso).run();
-    } catch (err) {
-        const msg = String(err && err.message || '');
-        if (/UNIQUE|constraint/i.test(msg)) {
-            return jsonResponse({ ok: true, duplicate: true, deliveryId }, 200);
-        }
-        throw err;
-    }
+    const parseOptionalCount = (val) => {
+        if (val === undefined || val === null || val === '') return { ok: true, value: null };
+        const n = Number(val);
+        if (!Number.isInteger(n) || n < 0) return { ok: false, value: null };
+        return { ok: true, value: n };
+    };
+
+    let businessStmt = null;
+    let alertMeta = null;
 
     if (eventType === 'qa.started' || eventType === 'qa.completed') {
         const runId = sanitizeOpsText(payload.runId || '', 64);
@@ -282,6 +279,12 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         const chillinSha = String(payload.chillinSha || payload.sha || '').trim().toLowerCase();
         if (!runId || !isValidGitSha40(chillinSha)) {
             return jsonResponse({ error: 'QA 事件缺少有效的 runId 或 40 位 chillinSha' }, 400);
+        }
+        const passed = parseOptionalCount(payload.passedCount);
+        const failed = parseOptionalCount(payload.failedCount);
+        const skipped = parseOptionalCount(payload.skippedCount);
+        if (!passed.ok || !failed.ok || !skipped.ok) {
+            return jsonResponse({ error: 'QA 事件的用例计数必须为非负整数' }, 400);
         }
         const qaSha = payload.qaSha ? sanitizeOpsText(payload.qaSha, 40) : null;
         const isCompleted = eventType === 'qa.completed';
@@ -291,7 +294,7 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         const startedAt = payload.startedAt ? sanitizeOpsText(payload.startedAt, 40) : nowIso;
         const completedAt = isCompleted ? sanitizeOpsText(payload.completedAt || nowIso, 40) : null;
 
-        await db.prepare(`
+        businessStmt = db.prepare(`
             INSERT INTO ops_qa_runs (
                 delivery_id, repository, workflow, run_id, run_attempt, chillin_sha, qa_sha,
                 status, conclusion, passed_count, failed_count, skipped_count, summary, run_url,
@@ -314,12 +317,12 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         `).bind(
             deliveryId, repo, workflow || 'qa', runId, runAttempt, chillinSha, qaSha,
             isCompleted ? 'completed' : 'started', conclusion,
-            payload.passedCount ?? null, payload.failedCount ?? null, payload.skippedCount ?? null,
+            passed.value, failed.value, skipped.value,
             summary, runUrl, startedAt, completedAt, nowIso
-        ).run();
+        );
 
         if (isCompleted) {
-            await upsertOpsAlert(db, {
+            alertMeta = {
                 source: 'qa',
                 severity: 'error',
                 fingerprint: `qa:${repo}:latest`,
@@ -327,12 +330,9 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
                 summary: summary || `结论: ${conclusion}`,
                 nowIso,
                 resolved: conclusion === 'success'
-            });
+            };
         }
-        return jsonResponse({ ok: true, deliveryId, eventType }, 200);
-    }
-
-    if (eventType === 'worker.deployment.completed') {
+    } else if (eventType === 'worker.deployment.completed') {
         const runId = sanitizeOpsText(payload.runId || '', 64);
         const runAttempt = Math.max(1, parseInt(payload.runAttempt || 1, 10) || 1);
         const chillinSha = String(payload.chillinSha || payload.sha || '').trim().toLowerCase();
@@ -346,7 +346,7 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         const startedAt = sanitizeOpsText(payload.startedAt || nowIso, 40);
         const completedAt = sanitizeOpsText(payload.completedAt || nowIso, 40);
 
-        await db.prepare(`
+        businessStmt = db.prepare(`
             INSERT INTO ops_deployments (
                 delivery_id, repository, workflow, run_id, run_attempt, chillin_sha, app_version,
                 conclusion, summary, run_url, started_at, completed_at, received_at
@@ -360,9 +360,9 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         `).bind(
             deliveryId, repo, workflow || 'Deploy Worker', runId, runAttempt,
             chillinSha, appVersion, conclusion, summary, runUrl, startedAt, completedAt, nowIso
-        ).run();
+        );
 
-        await upsertOpsAlert(db, {
+        alertMeta = {
             source: 'deploy',
             severity: 'critical',
             fingerprint: `deploy:${repo}:latest`,
@@ -370,63 +370,96 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
             summary: summary || `结论: ${conclusion}`,
             nowIso,
             resolved: conclusion === 'success'
-        });
-        return jsonResponse({ ok: true, deliveryId, eventType }, 200);
+        };
+    } else {
+        // restore-drill.completed / backup.verify.completed / staging.restore.completed
+        const checkType = eventType === 'restore-drill.completed'
+            ? 'restore_drill'
+            : (eventType === 'staging.restore.completed' ? 'staging_restore' : 'backup_verify');
+        const isSimulated = checkType === 'restore_drill' ? 1 : 0;
+        const rawConclusion = String(payload.conclusion || payload.status || (payload.ok === true ? 'success' : (payload.ok === false ? 'failure' : ''))).toLowerCase();
+        const status = rawConclusion === 'success' ? 'success' : 'failure';
+        const summary = sanitizeOpsText(payload.summary || '', 500);
+        if (payload.chillinSha && !isValidGitSha40(String(payload.chillinSha))) {
+            return jsonResponse({ error: '校验事件的 chillinSha 格式非法' }, 400);
+        }
+
+        businessStmt = db.prepare(`
+            INSERT INTO ops_backup_checks (
+                delivery_id, check_type, status, backup_id, backup_created_at, app_version, chillin_sha,
+                repository, workflow, run_id, run_attempt, run_url,
+                d1_ok, r2_objects, r2_verified, r2_bytes, sha256_ok, is_complete, is_simulated,
+                summary, started_at, completed_at, received_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
+        `).bind(
+            deliveryId,
+            checkType,
+            status,
+            payload.backupId ? sanitizeOpsText(payload.backupId, 120) : null,
+            payload.backupCreatedAt ? sanitizeOpsText(payload.backupCreatedAt, 40) : null,
+            payload.appVersion ? sanitizeOpsText(payload.appVersion, 32) : null,
+            payload.chillinSha ? sanitizeOpsText(payload.chillinSha, 40).toLowerCase() : null,
+            repo || null,
+            workflow || null,
+            payload.runId ? sanitizeOpsText(payload.runId, 64) : null,
+            payload.runAttempt ? (parseInt(payload.runAttempt, 10) || 1) : null,
+            payload.runUrl ? sanitizeOpsText(payload.runUrl, 300) : null,
+            payload.d1Ok === undefined || payload.d1Ok === null ? null : (payload.d1Ok ? 1 : 0),
+            payload.r2Objects ?? null,
+            payload.r2Verified ?? null,
+            payload.r2Bytes ?? null,
+            payload.sha256Ok === undefined || payload.sha256Ok === null ? null : (payload.sha256Ok ? 1 : 0),
+            payload.isComplete === undefined || payload.isComplete === null ? null : (payload.isComplete ? 1 : 0),
+            isSimulated,
+            summary,
+            payload.startedAt ? sanitizeOpsText(payload.startedAt, 40) : nowIso,
+            payload.completedAt ? sanitizeOpsText(payload.completedAt, 40) : nowIso,
+            nowIso
+        );
+
+        alertMeta = {
+            source: checkType === 'restore_drill' ? 'drill' : 'backup',
+            severity: 'error',
+            fingerprint: `${checkType}:latest`,
+            title: checkType === 'restore_drill'
+                ? '恢复流程回归演练失败（模拟数据）'
+                : (checkType === 'staging_restore' ? 'Staging 真实恢复验证失败' : '真实备份包完整性校验失败'),
+            summary: summary || `状态: ${status}`,
+            nowIso,
+            resolved: status === 'success'
+        };
     }
 
-    // restore-drill.completed / backup.verify.completed / staging.restore.completed
-    const checkType = eventType === 'restore-drill.completed'
-        ? 'restore_drill'
-        : (eventType === 'staging.restore.completed' ? 'staging_restore' : 'backup_verify');
-    const isSimulated = checkType === 'restore_drill' ? 1 : 0;
-    const rawConclusion = String(payload.conclusion || payload.status || (payload.ok === true ? 'success' : (payload.ok === false ? 'failure' : ''))).toLowerCase();
-    const status = rawConclusion === 'success' ? 'success' : 'failure';
-    const summary = sanitizeOpsText(payload.summary || '', 500);
+    const deliveryStmt = db.prepare(`
+        INSERT INTO ops_event_deliveries (delivery_id, event_type, source, signature_key_id, payload_sha256, received_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    `).bind(deliveryId, eventType, rule.source, keyIdHeader || rule.source, payloadHash, nowIso);
 
-    await db.prepare(`
-        INSERT INTO ops_backup_checks (
-            delivery_id, check_type, status, backup_id, backup_created_at, app_version, chillin_sha,
-            repository, workflow, run_id, run_attempt, run_url,
-            d1_ok, r2_objects, r2_verified, r2_bytes, sha256_ok, is_complete, is_simulated,
-            summary, started_at, completed_at, received_at
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
-    `).bind(
-        deliveryId,
-        checkType,
-        status,
-        payload.backupId ? sanitizeOpsText(payload.backupId, 120) : null,
-        payload.backupCreatedAt ? sanitizeOpsText(payload.backupCreatedAt, 40) : null,
-        payload.appVersion ? sanitizeOpsText(payload.appVersion, 32) : null,
-        payload.chillinSha ? sanitizeOpsText(payload.chillinSha, 40).toLowerCase() : null,
-        repo || null,
-        workflow || null,
-        payload.runId ? sanitizeOpsText(payload.runId, 64) : null,
-        payload.runAttempt ? (parseInt(payload.runAttempt, 10) || 1) : null,
-        payload.runUrl ? sanitizeOpsText(payload.runUrl, 300) : null,
-        payload.d1Ok === undefined || payload.d1Ok === null ? null : (payload.d1Ok ? 1 : 0),
-        payload.r2Objects ?? null,
-        payload.r2Verified ?? null,
-        payload.r2Bytes ?? null,
-        payload.sha256Ok === undefined || payload.sha256Ok === null ? null : (payload.sha256Ok ? 1 : 0),
-        payload.isComplete === undefined || payload.isComplete === null ? null : (payload.isComplete ? 1 : 0),
-        isSimulated,
-        summary,
-        payload.startedAt ? sanitizeOpsText(payload.startedAt, 40) : nowIso,
-        payload.completedAt ? sanitizeOpsText(payload.completedAt, 40) : nowIso,
-        nowIso
-    ).run();
+    try {
+        await db.batch([deliveryStmt, businessStmt]);
+    } catch (err) {
+        const msg = String(err && err.message || '');
+        if (/UNIQUE|constraint/i.test(msg)) {
+            const existing = await db.prepare(
+                'SELECT payload_sha256, event_type FROM ops_event_deliveries WHERE delivery_id = ?1'
+            ).bind(deliveryId).first();
+            if (existing) {
+                if (existing.payload_sha256 === payloadHash && existing.event_type === eventType) {
+                    return jsonResponse({ ok: true, duplicate: true, deliveryId }, 200);
+                }
+                return jsonResponse({ error: 'delivery_id 已被不同载荷占用' }, 409);
+            }
+        }
+        throw err;
+    }
 
-    await upsertOpsAlert(db, {
-        source: checkType === 'restore_drill' ? 'drill' : 'backup',
-        severity: 'error',
-        fingerprint: `${checkType}:latest`,
-        title: checkType === 'restore_drill'
-            ? '恢复流程回归演练失败（模拟数据）'
-            : (checkType === 'staging_restore' ? 'Staging 真实恢复验证失败' : '真实备份包完整性校验失败'),
-        summary: summary || `状态: ${status}`,
-        nowIso,
-        resolved: status === 'success'
-    });
+    if (alertMeta) {
+        try {
+            await upsertOpsAlert(db, alertMeta);
+        } catch (err) {
+            console.error('[ops] upsertOpsAlert failed:', err);
+        }
+    }
 
     return jsonResponse({ ok: true, deliveryId, eventType }, 200);
 }
@@ -518,7 +551,7 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
             db.prepare("SELECT * FROM ops_task_state WHERE task_group != 'lock' ORDER BY task_group ASC, task_key ASC").all(),
             db.prepare("SELECT * FROM ops_task_runs WHERE run_kind != 'heartbeat' ORDER BY id DESC LIMIT 30").all(),
             db.prepare('SELECT * FROM ops_events ORDER BY CASE WHEN resolved_at IS NULL THEN 0 ELSE 1 END, last_seen_at DESC LIMIT 30').all(),
-            db.prepare('SELECT * FROM ops_qa_runs ORDER BY updated_at DESC, id DESC LIMIT 15').all(),
+            db.prepare('SELECT * FROM ops_qa_runs ORDER BY COALESCE(started_at, received_at) DESC, id DESC LIMIT 15').all(),
             db.prepare('SELECT * FROM ops_deployments ORDER BY completed_at DESC, id DESC LIMIT 15').all(),
             db.prepare('SELECT * FROM ops_backup_checks ORDER BY received_at DESC, id DESC LIMIT 30').all()
         ]);
@@ -558,7 +591,8 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
         const deployments = (deployRes && deployRes.results) || [];
         const checks = (checksRes && checksRes.results) || [];
 
-        const qaLatest = qaRuns.find((r) => r.status === 'completed') || qaRuns[0] || null;
+        const qaLatest = qaRuns[0] || null;
+        const qaLatestSuccessful = qaRuns.find((r) => r.status === 'completed' && r.conclusion === 'success') || null;
         const deployLatest = deployments[0] || null;
         const consistency = evaluateVersionConsistency(qaLatest, deployLatest, runtime);
 
@@ -574,7 +608,12 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
             tasks,
             recentTaskRuns: (runsRes && runsRes.results) || [],
             events: (eventsRes && eventsRes.results) || [],
-            qa: { latest: qaLatest, history: qaRuns },
+            qa: {
+                latest: qaLatest,
+                latestRun: qaLatest,
+                latestSuccessfulRun: qaLatestSuccessful,
+                history: qaRuns
+            },
             deployments: { latest: deployLatest, history: deployments },
             backups: {
                 backupVerify: latestBackupVerify,

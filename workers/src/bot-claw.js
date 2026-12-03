@@ -45,10 +45,11 @@ function parseEast8Ms(ts) {
     return Number.isFinite(ms) ? ms : 0;
 }
 
-async function tryAcquirePollLock(db, accountId, nowMs, ttlMs) {
+async function tryAcquirePollLock(db, accountId, nowMs, ttlMs, env = null) {
     const taskKey = `claw_poll_lock:${accountId}`;
     const nowIso = new Date(nowMs).toISOString();
     const expiresIso = new Date(nowMs + ttlMs).toISOString();
+    const isProd = Boolean(env && (env.CHILLIN_ENV === 'production' || env.NODE_ENV === 'production'));
     try {
         const res = await db.prepare(`
             INSERT INTO ops_task_state (task_key, task_group, display_name, status, last_run_at, updated_at)
@@ -58,16 +59,23 @@ async function tryAcquirePollLock(db, accountId, nowMs, ttlMs) {
                 updated_at = excluded.updated_at
             WHERE ops_task_state.last_run_at IS NULL OR ops_task_state.last_run_at <= ?3
         `).bind(taskKey, expiresIso, nowIso).run();
-        if (Number((res && res.meta && res.meta.changes) || 0) === 1) return { taskKey, expiresIso };
-        return null;
-    } catch {
-        // 裁剪测试库缺少 ops_task_state 时不阻断轮询
-        return { taskKey: null, expiresIso: '' };
+        if (Number((res && res.meta && res.meta.changes) || 0) === 1) {
+            return { status: 'acquired', taskKey, expiresIso };
+        }
+        return { status: 'conflict' };
+    } catch (err) {
+        const msg = String(err && err.message || err || '');
+        // 仅非生产环境的裁剪测试库缺少 ops_task_state 表时允许无锁降级；生产环境与真实 D1 故障严禁无锁并发
+        if (!isProd && /no such table:\s*ops_task_state/i.test(msg)) {
+            return { status: 'no_lock_table', taskKey: null, expiresIso: '' };
+        }
+        console.error('[bot-claw] 获取轮询锁失败 id=' + accountId + ': ' + msg);
+        return { status: 'error', error: msg || 'poll lock acquire failed' };
     }
 }
 
 async function releasePollLock(db, lock) {
-    if (!db || !lock || !lock.taskKey) return;
+    if (!db || !lock || lock.status !== 'acquired' || !lock.taskKey) return;
     try {
         await db.prepare('DELETE FROM ops_task_state WHERE task_key = ?1 AND last_run_at = ?2')
             .bind(lock.taskKey, lock.expiresIso).run();
@@ -871,13 +879,22 @@ export async function pollClawAccounts(env, db, fetchImpl = fetch, options = {})
     let errors = 0;
     let polls = 0;
     let skippedOverlap = 0;
+    let lockErrors = 0;
     let lastError = null;
     const lockTtlMs = Math.max(60000, budget + 15000);
     for (const account of rotated) {
-        const lock = opts.skipLock ? { taskKey: null, expiresIso: '' } : await tryAcquirePollLock(db, account.id, nowMs, lockTtlMs);
-        if (!lock) {
+        const lock = opts.skipLock
+            ? { status: 'skipped', taskKey: null, expiresIso: '' }
+            : await tryAcquirePollLock(db, account.id, nowMs, lockTtlMs, env);
+        if (lock.status === 'conflict') {
             skippedOverlap += 1;
             console.warn('[bot-claw] 上一轮轮询尚未结束，跳过本轮并发重叠 id=' + account.id);
+            continue;
+        }
+        if (lock.status === 'error') {
+            lockErrors += 1;
+            errors += 1;
+            lastError = lock.error || 'poll lock acquire failed';
             continue;
         }
         const accountDeadline = Math.min(runDeadline, Date.now() + slice);
@@ -893,5 +910,5 @@ export async function pollClawAccounts(env, db, fetchImpl = fetch, options = {})
             await releasePollLock(db, lock);
         }
     }
-    return { accounts: accounts.length, errors, polls, skippedOverlap, lastError };
+    return { accounts: accounts.length, errors, polls, skippedOverlap, lockErrors, lastError };
 }
