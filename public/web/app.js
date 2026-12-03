@@ -349,9 +349,7 @@ function bindOpsViewHandlers() {
 
 async function fetchOpsOverview() {
     try {
-        const res = await apiRequest('/api/ops/overview');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        webUi.opsOverview = await res.json();
+        webUi.opsOverview = await apiRequest('/api/ops/overview');
         webUi.opsError = null;
     } catch (err) {
         webUi.opsError = err?.message || '获取运维状态失败';
@@ -407,17 +405,15 @@ function bindWebAuthForm() {
             submitBtn.textContent = '正在校验会话…';
         }
         try {
-            const res = await apiRequest('/api/auth/login', {
+            const data = await apiRequest('/api/auth/login', {
                 method: 'POST',
                 body: JSON.stringify({ username, password }),
             });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data?.error || '登录失败');
-            if (data.token) {
+            if (data?.token) {
                 state.authToken = data.token;
                 localStorage.setItem('chillin_token', data.token);
             }
-            if (data.user) {
+            if (data?.user) {
                 state.authUser = data.user;
                 localStorage.setItem('chillin_user', JSON.stringify(data.user));
             }
