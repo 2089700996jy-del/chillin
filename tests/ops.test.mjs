@@ -881,6 +881,18 @@ sqliteTest('Ops QA Out-of-Order - 乱序完成、运行中屏蔽旧失败、迟�
     // 新任务 E 最终成功完成 -> 关闭 Chillin QA Suite 活跃告警
     assert.equal((await sendQa('ooo-e-ok-1', { eventType: 'qa.completed', runId: '1005', chillinSha: SHA_B, conclusion: 'success', startedAt: '2026-12-03T03:01:00Z', completedAt: '2026-12-03T03:10:00Z' })).status, 200);
     assert.equal((await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results.length, 0, '最新任务 E 成功后应关闭对应活跃告警');
+
+    // 旧版未迁移指纹 (qa:<repo>:latest) 残留活跃告警时，新版最新任务成功应一并关闭
+    await db.prepare(`
+        INSERT INTO ops_events (source, task_key, severity, fingerprint, title, summary, occurrence_count, first_seen_at, last_seen_at)
+        VALUES ('qa', NULL, 'error', 'qa:2089700996jy-del/chillin-test:latest', 'Legacy QA fail', 'old', 1, '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z')
+    `).run();
+    assert.equal((await sendQa('ooo-legacy-resolve', { eventType: 'qa.completed', runId: '1006', chillinSha: SHA_B, conclusion: 'success', startedAt: '2026-12-03T03:11:00Z', completedAt: '2026-12-03T03:12:00Z' })).status, 200);
+    assert.equal(
+        (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results.length,
+        0,
+        '新版 QA 成功后必须同时关闭历史旧指纹残留告警'
+    );
 });
 
 sqliteTest('Ops Report CLI - 本地开发允许未配置密钥但显式标出，GitHub Actions 缺失密钥必须非零失败', async () => {

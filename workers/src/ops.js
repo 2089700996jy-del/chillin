@@ -191,6 +191,7 @@ const LATEST_QA_RUN_ORDER_SQL = `
 function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, title, summary, nowIso, resolved = false, qaGuard = null }) {
     if (qaGuard) {
         const { repo, workflow, runId, runAttempt } = qaGuard;
+        const legacyFingerprint = `qa:${repo}:latest`;
         const latestRunSubquery = `
             SELECT run_id, run_attempt, status, conclusion
             FROM ops_qa_runs
@@ -203,13 +204,13 @@ function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, t
                 db.prepare(`
                     UPDATE ops_events
                     SET resolved_at = ?5
-                    WHERE source = 'qa' AND fingerprint = ?6 AND resolved_at IS NULL
+                    WHERE source = 'qa' AND fingerprint IN (?6, ?7) AND resolved_at IS NULL
                       AND EXISTS (
                           SELECT 1 FROM (${latestRunSubquery}) latest
                           WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
                             AND latest.status = 'completed' AND latest.conclusion = 'success'
                       )
-                `).bind(repo, workflow, runId, runAttempt, nowIso, fingerprint)
+                `).bind(repo, workflow, runId, runAttempt, nowIso, fingerprint, legacyFingerprint)
             ];
         }
         return [
@@ -239,7 +240,17 @@ function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, t
                       WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
                         AND latest.status = 'completed' AND latest.conclusion != 'success'
                   )
-            `).bind(repo, workflow, runId, runAttempt, severity, fingerprint, title, summary, nowIso)
+            `).bind(repo, workflow, runId, runAttempt, severity, fingerprint, title, summary, nowIso),
+            db.prepare(`
+                UPDATE ops_events
+                SET resolved_at = ?5
+                WHERE source = 'qa' AND fingerprint = ?6 AND resolved_at IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM (${latestRunSubquery}) latest
+                      WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
+                        AND latest.status = 'completed' AND latest.conclusion != 'success'
+                  )
+            `).bind(repo, workflow, runId, runAttempt, nowIso, legacyFingerprint)
         ];
     }
 
