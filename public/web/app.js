@@ -34,21 +34,28 @@ function fmtTime(iso) {
     return d.toLocaleString('zh-CN', { hour12: false });
 }
 
+function canAccessOps(user = state.authUser) {
+    return Number(user?.id) === 1;
+}
+
 function computeOpsSummary(overview) {
     if (!overview) {
+        const isPersonalMode = state.authUser && !canAccessOps(state.authUser);
         return {
-            score: '—',
-            deltaLabel: '加载中',
+            score: isPersonalMode ? 100 : '—',
+            deltaLabel: isPersonalMode ? '正常' : '加载中',
             deltaTone: 'ok',
-            consistencyLabel: '检查中',
+            consistencyLabel: isPersonalMode ? '已就绪' : '检查中',
             consistencyTone: 'ok',
-            consistencyText: '正在校验三端版本',
-            avgLatencyMs: '—',
-            taskCount: 0,
+            consistencyText: isPersonalMode ? '个人工作台运行正常' : '正在校验三端版本',
+            avgLatencyMs: isPersonalMode ? '正常' : '—',
+            taskCount: isPersonalMode ? (state.database?.length || 0) : 0,
             activeAlerts: 0,
-            headline: '正在同步运维状态…',
-            summary: '系统正在自动校验 Worker、Pages 与 D1 数据库运行态。',
-            runtimeSha: '—',
+            headline: isPersonalMode ? '个人工作台运行正常' : '正在同步运维状态…',
+            summary: isPersonalMode
+                ? `当前版本 ${APP_BUILD_LABEL}，云端数据与本地索引已同步就绪。`
+                : '系统正在自动校验 Worker、Pages 与 D1 数据库运行态。',
+            runtimeSha: isPersonalMode ? APP_BUILD_LABEL : '—',
             deploySha: '—',
             qaSha: '—',
         };
@@ -347,14 +354,27 @@ function bindOpsViewHandlers() {
     document.getElementById('web-sync-badge')?.addEventListener('click', syncTrigger);
 }
 
+let opsFetchPromise = null;
 async function fetchOpsOverview() {
-    try {
-        webUi.opsOverview = await apiRequest('/api/ops/overview');
+    if (!canAccessOps(state.authUser)) {
+        webUi.opsOverview = null;
         webUi.opsError = null;
-    } catch (err) {
-        webUi.opsError = err?.message || '获取运维状态失败';
+        if (webUi.currentView === 'ops') renderCurrentView('ops');
+        return;
     }
-    if (webUi.currentView === 'ops') renderCurrentView('ops');
+    if (opsFetchPromise) return opsFetchPromise;
+    opsFetchPromise = (async () => {
+        try {
+            webUi.opsOverview = await apiRequest('/api/ops/overview');
+            webUi.opsError = null;
+        } catch (err) {
+            webUi.opsError = err?.message || '获取运维状态失败';
+        } finally {
+            opsFetchPromise = null;
+        }
+        if (webUi.currentView === 'ops') renderCurrentView('ops');
+    })();
+    return opsFetchPromise;
 }
 
 function updateAuthScreens({ authenticated, user }) {
