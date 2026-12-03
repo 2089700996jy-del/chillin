@@ -551,15 +551,26 @@ document.addEventListener('DOMContentLoaded', () => {
         window.location.hash = '#/ops';
     });
 
-    const sessionPromise = restoreCookieSession().then(async (ok) => {
-        await loadLocalData();
-        renderCurrentView();
-        if (ok || checkAuth()) {
-            await syncFromApi(false);
-            await fetchOpsOverview();
-            startAutoSyncEngine();
-        }
-        return ok;
-    });
+    // 立即按本地缓存状态显现对应界面，避免等待网络请求时出现空白页
+    checkAuth({ skipInboxRefresh: true });
+
+    const sessionPromise = restoreCookieSession()
+        .catch(() => false)
+        .then(async (ok) => {
+            try {
+                await loadLocalData();
+            } catch (err) {
+                console.warn('[web] loadLocalData failed:', err);
+            }
+            renderCurrentView();
+            const authenticated = checkAuth() || ok;
+            if (authenticated) {
+                updateAuthScreens({ authenticated: true, user: state.authUser });
+                await syncFromApi(false).catch(() => {});
+                await fetchOpsOverview();
+                startAutoSyncEngine();
+            }
+            return ok;
+        });
     setSessionInitPromise(sessionPromise);
 });

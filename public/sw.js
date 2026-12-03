@@ -1,6 +1,6 @@
 // Chillin Service Worker — 网络优先，离线回退缓存，防模块语法崩溃
-const CACHE_NAME = 'chillin-v336';
-const APP_V = '2.5.289';
+const CACHE_NAME = 'chillin-v337';
+const APP_V = '2.5.290';
 const ASSETS = [
     '/',
     '/index.html',

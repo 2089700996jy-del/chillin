@@ -1,9 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-03T07:34:54.915Z · 提交数：603
+> 生成时间：2026-12-03T07:37:12.852Z · 提交数：604
 
 ## 2026-12-03
+
+### ✨ 新功能
+
+- **web**: separate Web UI from PWA and launch Corbel ops workbench
 
 ### 🐛 缺陷修复
 

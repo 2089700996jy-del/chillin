@@ -79,4 +79,5 @@ test('Web Separation - /web/ shell is isolated from PWA CSS and obeys CSP + Trus
     const appJs = await fs.readFile(path.join(root, 'public', 'web', 'app.js'), 'utf8');
     assert.doesNotMatch(appJs, /\.innerHTML\s*=/, '/web/app.js must use setHtml() instead of raw innerHTML');
     assert.match(appJs, /setHtml\(/, '/web/app.js should render via setHtml()');
+    assert.doesNotMatch(appJs, /ok\s*\|\|\s*checkAuth\(\)/, '/web/app.js must never short-circuit checkAuth() after restoreCookieSession');
 });
