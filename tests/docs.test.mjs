@@ -22,14 +22,13 @@ const listDir = (dir, filter) => fs.readdirSync(path.join(root, dir)).filter(fil
 
 const readme = read('README.md');
 const version = JSON.parse(read('package.json')).version;
-const reportPath = 'docs/Chillin数字花园_产品全景与工程架构分析报告.md';
 
 const jsModules = listDir('public/js', (f) => f.endsWith('.js'));
 const workerModules = listDir('workers/src', (f) => f.endsWith('.js'));
 const migrations = listDir('migrations', (f) => /^\d{4}_.+\.sql$/.test(f)).sort();
 const suites = listDir('tests', (f) => f.endsWith('.test.mjs'));
 
-test('Docs - README 与架构报告的迁移数量与范围与 migrations/ 一致', () => {
+test('Docs - README 与 PROGRESS 的迁移数量与范围与 migrations/ 一致', () => {
     const last = migrations[migrations.length - 1].slice(0, 4);
     const tech = readme.match(/(\d+) 个迁移 0001–(\d{4})/);
     const tree = readme.match(/D1 迁移 0001–(\d{4})/);
@@ -42,21 +41,6 @@ test('Docs - README 与架构报告的迁移数量与范围与 migrations/ 一�
     const progress = read('PROGRESS.md').match(/`migrations\/0001`–`(\d{4})`/);
     assert.ok(progress, 'PROGRESS 应写明迁移范围');
     assert.equal(progress[1], last, 'PROGRESS 的迁移范围结尾是 ' + progress[1] + '，最新迁移是 ' + last + '——请同步文档');
-
-    const reportMatch = read(reportPath).match(/D1 迁移 0001–(\d{4}) 已应用/);
-    assert.ok(reportMatch, '架构报告应写明已应用的 D1 迁移范围');
-    assert.equal(reportMatch[1], last, '架构报告的迁移范围结尾是 ' + reportMatch[1] + '，最新迁移是 ' + last + '——请同步文档');
-});
-
-test('Docs - 架构报告正文的行数承诺与磁盘一致', () => {
-    const report = read(reportPath);
-
-    // 报告正文对网关行数的承诺必须是「当前真实行数的上界」——只允许收缩，不允许悄悄变胖。
-    const claimed = report.match(/严格保持在 (\d+) 行内/);
-    const actual = read('workers/api.js').split('\n').length;
-    assert.ok(claimed, '架构报告应写明 workers/api.js 的行数承诺');
-    assert.ok(actual <= Number(claimed[1]), `workers/api.js 实际 ${actual} 行，已超过报告承诺的 ${claimed[1]} 行——请同步文档`);
-    assert.ok(Number(claimed[1]) <= 300, '报告承诺的行数 ' + claimed[1] + ' 已越过 AGENTS.md 的 300 行红线');
 });
 
 test('Docs - 备份与恢复命令可用（快照只留 .sql.gz，恢复走脚本）', () => {
@@ -138,26 +122,21 @@ test('Docs - 各文档版本号与 package.json 完全一致', () => {
     const versionJs = read('public/js/version.js').match(/APP_VERSION\s*=\s*'([\d.]+)'/);
     const sw = read('public/sw.js').match(/APP_V\s*=\s*'([\d.]+)'/);
     const progress = read('PROGRESS.md').match(/当前前端\/Worker：\*\*v([\d.]+)\*\*/);
-    const report = read(reportPath).match(/报告版本\*\*：v([\d.]+)/);
-    assert.ok(versionJs && sw && progress && report, '各文档应写明版本号');
+    assert.ok(versionJs && sw && progress, '各文档应写明版本号');
 
     for (const [label, value] of [
         ['public/js/version.js', versionJs[1]],
         ['public/sw.js', sw[1]],
         ['PROGRESS.md', progress[1]],
-        ['架构报告', report[1]],
     ]) {
         assert.equal(value, version, label + ' 的版本 ' + value + ' 与 package.json 的 ' + version + ' 不一致——请同步文档');
     }
 });
 
 test('Docs - 版本联动脚本覆盖全部版本锚点（bump 后不产生文档漂移）', () => {
-    // 背景：bump-version.mjs 曾漏写架构报告，而本文件断言「报告版本 == package.json」，
-    // 于是 npm run ship --bump patch 会推送一个「下一轮 CI 必红」的提交。
-    // 这里用 --dry-run 实跑脚本（不改任何文件），断言它写入的文件集合覆盖 docs.test 会校验的每个锚点。
     const out = execFileSync(process.execPath, [path.join(root, 'scripts', 'bump-version.mjs'), '--dry-run', 'patch'], { encoding: 'utf8' });
     const written = new Set([...out.matchAll(/\[dry-run\] would write (.+)/g)].map((m) => m[1].trim()));
-    const anchors = ['package.json', 'public/version.json', 'public/js/version.js', 'public/sw.js', 'public/index.html', 'workers/api.js', reportPath];
+    const anchors = ['package.json', 'public/version.json', 'public/js/version.js', 'public/sw.js', 'public/index.html', 'workers/api.js', 'PROGRESS.md'];
     for (const rel of anchors) {
         assert.ok(written.has(rel), 'bump-version.mjs 未更新版本锚点 ' + rel + '——bump 之后 docs.test 会变红');
     }
@@ -232,8 +211,7 @@ test('Docs - 文档里提到的 npm 脚本都真实存在', () => {
     const docs = [
         'README.md',
         'AGENTS.md',
-        'PROGRESS.md',
-        'docs/Chillin数字花园_产品全景与工程架构分析报告.md'
+        'PROGRESS.md'
     ];
     const missing = [];
     for (const rel of docs) {

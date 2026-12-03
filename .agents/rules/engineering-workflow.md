@@ -54,14 +54,14 @@ npx wrangler deploy --dry-run
 
 ## 3. 版本号联动自增机制 (`npm run bump`)
 
-本项目在前端页面、PWA 缓存、Worker 后端与文档之间分布有 8 处版本号锚点。**严禁手动单独修改某一个文件**，防止因版本未对齐导致 PWA 缓存无法静默探测更新。
+本项目在前端页面、PWA 缓存、Worker 后端与文档之间分布有 7 处版本号锚点。**严禁手动单独修改某一个文件**，防止因版本未对齐导致 PWA 缓存无法静默探测更新。
 
 ### 3.1 联动文件清单
 发布新版本时，必须使用项目自动化脚本：
 * `npm run bump`：小版本自增（如 `2.5.25` $\rightarrow$ `2.5.26`）；
 * `npm run bump:minor`：功能大版本自增。
 
-**脚本将自动同步联动更新以下 8 处锚点**：
+**脚本将自动同步联动更新以下 7 处锚点**：
 1. `package.json` 中的 `version`
 2. `public/version.json` 中的版本号与发布时间戳
 3. `public/js/version.js` 中的 `APP_VERSION`
@@ -69,7 +69,6 @@ npx wrangler deploy --dry-run
 5. `public/index.html` 中的资源静态引入 hash 及右下角版本展示 Badge
 6. `workers/api.js` 中的 `APP_VERSION` 探测常量
 7. `PROGRESS.md` 的版本头与当前版本段落
-8. `docs/Chillin数字花园_产品全景与工程架构分析报告.md` 的报告版本、在线基准与 Service Worker 缓存版本（`tests/docs.test.mjs` 会校验三处版本号两两相等）
 
 ---
 

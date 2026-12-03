@@ -197,7 +197,7 @@ npm run ship -- --message "fix(x): ..." --push   # 一键：门禁 → 迁移校
 
 > 标注「真实 SQLite」的用例用 `node:sqlite`（Node ≥ 22.5）在内存库里**依次执行 migrations/**，因此同时验证了「处理函数 → SQL → 数据库结构」的一致性；CI 与本地发布统一以 Node ≥ 22.5 为基线，不再保留 Node 20 兼容矩阵。
 
-发布时用脚本联动 **8 处**版本号（`package.json`、`public/version.json`、`public/js/version.js`、`public/sw.js`、`public/index.html`、`workers/api.js`、`PROGRESS.md`、架构报告），**不要手改单个文件**：
+发布时用脚本联动 **7 处**版本号（`package.json`、`public/version.json`、`public/js/version.js`、`public/sw.js`、`public/index.html`、`workers/api.js`、`PROGRESS.md`），**不要手改单个文件**：
 
 ```bash
 npm run bump          # patch +1，同时递增 Service Worker 缓存版本

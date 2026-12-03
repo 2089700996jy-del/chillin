@@ -16,7 +16,7 @@
 | 🎨 **UI 美学与交互标准** | [`ui-style.md`](.agents/rules/ui-style.md) | **Apple HIG Inset Grouped** 视觉标准；Apple Spring 弹性阻尼触感反馈；**Cmd+K 现代命令面板**（快捷指令优先、关键词高亮、全键盘导航）；移动端软键盘智能躲避；外链媒体兜底。 |
 | 📶 **PWA 离线与增量同步** | [`pwa-offline-sync.md`](.agents/rules/pwa-offline-sync.md) | **Service Worker 离线防崩白屏生命线**（严禁 JS 降级为 HTML）；全部核心模块全量预缓存；单次 RTT 聚合拉取；**Delta Push 脏数据差异推送**；LWW 冲突裁决；断网感知与重连自动同步。 |
 | 🛡️ **数据安全与防御式编程** | [`security.md`](.agents/rules/security.md) | **PBKDF2 强哈希**（10万次+动态盐，Cloudflare Workers 硬上限；旧哈希登录时就地升级）；`timingSafeEqualStr` 恒定时间防时序攻击；图片二进制魔数严格嗅探；DOMPurify XSS 白名单清洗与 Trusted Types 强制收口（服务端出站抓取与 SSRF 校验已于 v2.5.97 随外链解析功能移除）。 |
-| 🧪 **工程质量与交付工作流** | [`engineering-workflow.md`](.agents/rules/engineering-workflow.md) | **Node 22.5+ 原生零依赖单测套件**（`npm test` 100% 通过卡点）；Wrangler 边缘预打包演练卡点；`npm run bump` **8 点版本号联动对齐**；**文档同步按影响范围分级**（L1 局部微调免改大文档 / L2 领域演进记账 PROGRESS / L3 重大变更全流程对齐，详见 §5）；Conventional Commits 语义化提交。 |
+| 🧪 **工程质量与交付工作流** | [`engineering-workflow.md`](.agents/rules/engineering-workflow.md) | **Node 22.5+ 原生零依赖单测套件**（`npm test` 100% 通过卡点）；Wrangler 边缘预打包演练卡点；`npm run bump` **7 点版本号联动对齐**；**文档同步按影响范围分级**（L1 局部微调免改大文档 / L2 领域演进记账 PROGRESS / L3 重大变更全流程对齐，详见 §5）；Conventional Commits 语义化提交。 |
 
 ---
 

@@ -9,7 +9,7 @@
 - 前端：`public/index.html` + `public/style.css` + `public/app.js` 编排 + `js/` 31 个 ESM 模块（原生无打包）。
 - 后端：Cloudflare Worker `workers/api.js` 网关（≤300 行红线）+ `src/` 48 个领域模块。
 - 数据库：Cloudflare D1（`migrations/0001`–`0045`）+ R2 桶 `chillin-media`。
-- 测试：`npm test` 原生零依赖单测套件（29 套件 / 476 用例，100% 通过）；静态暗病扫描：`npm run audit:system`。
+- 测试：`npm test` 原生零依赖单测套件（29 套件 / 475 用例，100% 通过）；静态暗病扫描：`npm run audit:system`。
 - 站点：Pages `https://chillin-bfc.pages.dev` + Worker `https://chillin-api.2089700996jy.workers.dev`。
 
 ---
@@ -39,7 +39,7 @@
 
 ## 近期已完成（滑动窗口：最近 5 版）
 
-> 完整历史流水账已归档至 [`docs/archive/PROGRESS-历史详情.md`](docs/archive/PROGRESS-历史详情.md)；提交级日志见 [`CHANGELOG.md`](CHANGELOG.md)。
+> 提交级历史变更日志见 [`CHANGELOG.md`](CHANGELOG.md)。
 
 | 版本 | 交付要点 |
 | :--- | :--- |
