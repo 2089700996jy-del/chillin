@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f2f1ed">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+    <title>Chillin</title>
+    <script src="/web/js/theme-init.js?v=2.5.289"></script>
+    <link rel="stylesheet" href="/web/style.css?v=2.5.289">
+    <link rel="modulepreload" href="/web/app.js?v=2.5.289">
+</head>
+<body>
+    <!-- 1. 极简登录页（未鉴权时平滑显现） -->
+    <section id="web-auth-screen" class="web-screen web-login-screen is-hidden" aria-label="登录">
+        <div class="web-login-card" id="web-login-card">
+            <div class="web-brand-mark" aria-hidden="true">C</div>
+            <h1 class="web-login-title">欢迎回来</h1>
+            <p class="web-login-sub">验证身份后自动进入个人运维工作台</p>
+            <form id="web-auth-form" class="web-auth-form">
+                <div class="web-field">
+                    <label for="web-auth-username">账号</label>
+                    <input id="web-auth-username" type="text" autocomplete="username" required placeholder="输入账号">
+                </div>
+                <div class="web-field">
+                    <label for="web-auth-password">密码</label>
+                    <div class="web-input-wrap">
+                        <input id="web-auth-password" type="password" autocomplete="current-password" required placeholder="输入密码">
+                        <button type="button" id="web-toggle-pw" class="web-eye-btn" aria-label="显示或隐藏密码">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                                <circle cx="12" cy="12" r="3"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+                <div id="web-auth-err-wrap" class="web-disclosure">
+                    <div class="web-disclosure-inner">
+                        <p id="web-auth-error" class="web-auth-error" role="alert"></p>
+                    </div>
+                </div>
+                <button type="submit" id="web-auth-submit" class="web-btn-obsidian web-press web-btn-full">进入工作台</button>
+            </form>
+        </div>
+    </section>
+
+    <!-- 2. Corbel 风格极简个人工作台 -->
+    <section id="web-app-screen" class="web-screen web-shell is-hidden" aria-label="工作台">
+        <header class="web-top-header">
+            <div class="web-top-brand">
+                <span class="web-brand-mark" aria-hidden="true">C</span>
+                <span>Chillin</span>
+                <span class="web-version-chip" data-app-version>v2.5.289</span>
+            </div>
+
+            <nav class="web-top-pills" id="web-nav" aria-label="主导航">
+                <a href="#/ops" class="web-top-pill active" data-view="ops">运维面板</a>
+                <a href="#/agent" class="web-top-pill" data-view="agent">Agent 协同</a>
+                <a href="#/notes" class="web-top-pill" data-view="notes">知识笔记</a>
+                <a href="#/feeds" class="web-top-pill" data-view="feeds">随手记</a>
+                <a href="#/bookmarks" class="web-top-pill" data-view="bookmarks">灵感收藏</a>
+            </nav>
+
+            <button type="button" id="web-user-btn" class="web-avatar-btn web-press" title="点击退出登录" aria-label="用户菜单与退出">
+                <span id="web-user-initials">AD</span>
+            </button>
+        </header>
+
+        <div class="web-workspace-body">
+            <aside class="web-floating-dock" aria-label="快捷工具">
+                <button type="button" class="web-dock-btn active web-press" data-dock-view="ops" title="运维概览" aria-label="运维概览">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 16V9m5 7V5m5 11v-4"/></svg>
+                </button>
+                <button type="button" class="web-dock-btn web-press" id="web-dock-sync" title="立即同步与刷新" aria-label="立即同步与刷新">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                </button>
+                <button type="button" class="web-dock-btn web-press" id="web-dock-cmd" title="快速跳转 (⌘K)" aria-label="快速跳转">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <button type="button" class="web-dock-btn web-press" id="web-theme-toggle" title="切换浅色/深色外观" aria-label="切换浅色或深色外观">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                </button>
+            </aside>
+
+            <main id="web-content" class="web-canvas"></main>
+        </div>
+    </section>
+
+    <!-- 3. ⌘K 快速指令面板 -->
+    <div id="web-cmd-backdrop" class="web-cmd-backdrop" aria-hidden="true">
+        <div class="web-cmd-box" role="dialog" aria-modal="true" aria-label="快速跳转">
+            <input id="web-cmd-input" class="web-cmd-input" type="text" placeholder="跳转到视图或执行操作…" aria-label="搜索命令">
+            <div class="web-cmd-list">
+                <button type="button" class="web-cmd-item" data-cmd="view:ops"><span>前往 · 运维面板</span><span class="web-kbd">1</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="view:agent"><span>前往 · Agent 协同</span><span class="web-kbd">2</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="view:notes"><span>前往 · 知识笔记</span><span class="web-kbd">3</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="view:feeds"><span>前往 · 随手记</span><span class="web-kbd">4</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="view:bookmarks"><span>前往 · 灵感收藏</span><span class="web-kbd">5</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="sync"><span>立即同步云端与运维数据</span><span class="web-kbd">S</span></button>
+                <button type="button" class="web-cmd-item" data-cmd="theme"><span>切换浅色 / 深色外观</span><span class="web-kbd">T</span></button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="/web/app.js?v=2.5.289"></script>
+</body>
+</html>

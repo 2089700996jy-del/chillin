@@ -150,8 +150,10 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
     await walk(path.join(root, 'public'));
 
     const sizes = await Promise.all(jsFiles.map(async (p) => ({ p, g: await gzipSize(p) })));
+    const pwaDir = path.join(root, 'public', 'web') + path.sep;
     const jsTotal = sizes.reduce((sum, x) => sum + x.g, 0);
-    const cssTotal = (await Promise.all(cssFiles.map((p) => gzipSize(p)))).reduce((sum, n) => sum + n, 0);
+    const pwaCssTotal = (await Promise.all(cssFiles.filter((p) => !p.startsWith(pwaDir)).map((p) => gzipSize(p)))).reduce((sum, n) => sum + n, 0);
+    const webCssTotal = (await Promise.all(cssFiles.filter((p) => p.startsWith(pwaDir)).map((p) => gzipSize(p)))).reduce((sum, n) => sum + n, 0);
     const kb = (n) => (n / 1024).toFixed(1) + ' KB';
 
     assert.ok(
@@ -159,7 +161,11 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
         `JS 合计 ${kb(jsTotal)} 越过预算 ${kb(BUDGET.jsTotalGzip)}——新体积请先确认值得，再同步上调预算`
     );
     assert.ok(
-        cssTotal <= BUDGET.cssTotalGzip,
-        `CSS 合计 ${kb(cssTotal)} 越过预算 ${kb(BUDGET.cssTotalGzip)}`
+        pwaCssTotal <= BUDGET.cssTotalGzip,
+        `PWA CSS 合计 ${kb(pwaCssTotal)} 越过预算 ${kb(BUDGET.cssTotalGzip)}`
+    );
+    assert.ok(
+        webCssTotal <= 12 * 1024,
+        `Web CSS 合计 ${kb(webCssTotal)} 越过预算 12.0 KB`
     );
 });

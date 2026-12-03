@@ -1,7 +1,72 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-11-30T03:26:55.665Z · 提交数：577
+> 生成时间：2026-12-03T07:34:54.915Z · 提交数：603
+
+## 2026-12-03
+
+### 🐛 缺陷修复
+
+- **ops**: resolve legacy qa:<repo>:latest alert fingerprint on latest QA completion
+- **ops,ci**: guard QA alerts by latest run per workflow and decouple deploy-worker, ops-report, and notify-qa
+- **ops,claw**: make ops alert persistence atomic in D1 batch, add poll lock fault matrix, and fail-fast CI ops reporting
+- **ops,claw**: atomic ops-events idempotency, latestRun tracking, strict poll lock, and deploy-before-QA CI
+
+### 📝 文档
+
+- **cleanup**: remove archived docs and architecture report, align version bump to 7 anchors
+- **ops**: sync PROGRESS and README with atomic QA alerts, decoupled CI, and test-repo coverage
+
+## 2026-12-01
+
+### 🐛 缺陷修复
+
+- **sync**: detect same-second content changes in hasResourceListChanged
+
+### ⚡ 性能优化
+
+- **cron**: throttle ClawBot idle writes, add poll overlap lock, and tier maintenance schedules
+
+### ♻️ 重构
+
+- **ops**: restore staging D1 via in-memory sqlite and parameterized D1 HTTP API
+- **ops**: remove BLOB SQL splitting workaround after cleaning redundant D1 files.data
+
+### 🧪 测试
+
+- **bot-claw**: pin nowMs in multi-account priority test to avoid minute-rotation flakiness
+
+### 📝 文档
+
+- **ops**: align module counts, tiered cron, and uptime probe with codebase
+
+### 🔧 杂务
+
+- **ops**: focus ops on daily health, 5xx/consistency tracking, Time Travel guard, and uptime probe
+- **agents**: prune generic skills, add gemini-frontend-design, and unlock desktop UI in rules
+
+## 2026-11-30
+
+### ✨ 新功能
+
+- **ops**: add ops telemetry, HMAC event receiver, runtime SHA, and desktop ops console
+
+### 🐛 缺陷修复
+
+- **ops**: support column-listed INSERT and hex BLOB chunking via unhex in staging-restore
+- **ops**: split oversized single-row INSERTs into <=24KB UPDATE appends for D1 staging restore
+- **ops**: drop memory_fts virtual table without touching FTS5 shadow tables in staging-restore
+- **ops**: retry transient Cloudflare D1 7500 errors in queryD1Json
+- **ops**: reduce staging-restore SQL chunk size to 64KB for D1 limit
+- **ops**: chunk SQL execution in staging-restore to avoid D1 SQLITE_TOOBIG
+- **ops**: also log wrangler stdout on --json D1 export failure
+- **ops**: pass CLOUDFLARE_ACCOUNT_ID and surface wrangler stderr in D1 export
+- **cron,rag**: pass scheduledMs to weather care and use dynamic last-week dates in rag test
+- **bot**: fallback retry on stale context_token and persist push errors (v2.5.288)
+
+### 🤖 持续集成
+
+- **ops**: add weekly backup-verify and isolated staging-restore workflows
 
 ## 2026-11-27
 

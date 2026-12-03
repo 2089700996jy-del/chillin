@@ -107,11 +107,11 @@ write(
     write('public/sw.js', s);
 }
 
-// index.html — cache-busting ?v= query and the badge text vX.Y.Z.
+// index.html & web/index.html — cache-busting ?v= query and the badge text vX.Y.Z.
 // Pattern-based replacement (not literal `current`): if index.html ever drifted
 // behind, a literal replace silently no-ops and the drift becomes permanent.
-{
-    let html = read('public/index.html');
+for (const htmlRel of ['public/index.html', 'public/web/index.html']) {
+    let html = read(htmlRel);
     const anchors = (html.match(/\?v=[\d.]+/g) || []).length + (html.match(/>v[\d.]+</g) || []).length;
     html = html.replace(/\?v=[\d.]+/g, `?v=${next}`);
     html = html.replace(/>v[\d.]+</g, `>v${next}<`);
@@ -120,10 +120,10 @@ write(
         ...[...html.matchAll(/>v([\d.]+)</g)].map((m) => m[1]),
     ].filter((v) => v !== next);
     if (stale.length) {
-        throw new Error(`public/index.html still references stale version(s): ${[...new Set(stale)].join(', ')}`);
+        throw new Error(`${htmlRel} still references stale version(s): ${[...new Set(stale)].join(', ')}`);
     }
-    if (!anchors) console.log('warning: public/index.html had no version anchors to update');
-    write('public/index.html', html);
+    if (!anchors) console.log(`warning: ${htmlRel} had no version anchors to update`);
+    write(htmlRel, html);
 }
 
 // package.json — declared project version (anchor #1 of the rule)

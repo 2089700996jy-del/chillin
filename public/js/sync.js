@@ -13,6 +13,7 @@ import {
 } from './state.js';
 import {
     apiRequest,
+    emitSyncStatus,
     fetchWithFallback,
     getLocalKey,
     refresh,
@@ -611,6 +612,7 @@ export function setSyncStatus(message, tone = 'info', autoHideMs = 0) {
     const el = document.getElementById('sync-status');
     const isBusy = (tone === 'info' || tone === 'warn') && !!message && !message.includes('已同步');
     document.body?.classList?.toggle('is-syncing', !!isBusy);
+    emitSyncStatus({ message, tone, autoHideMs });
     if (!el) return;
     if (!message) {
         document.body?.classList?.remove('is-syncing');

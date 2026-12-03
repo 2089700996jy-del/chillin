@@ -28,6 +28,8 @@ import {
 
 let hooks = {
     onRefresh: (_kind, _opts) => {},
+    onAuthChange: null,
+    onSyncStatus: null,
 };
 
 export function bindApiHooks(partial) {
@@ -36,6 +38,10 @@ export function bindApiHooks(partial) {
 
 export function refresh(kind, opts) {
     if (typeof hooks.onRefresh === 'function') hooks.onRefresh(kind, opts);
+}
+
+export function emitSyncStatus(payload) {
+    if (typeof hooks.onSyncStatus === 'function') hooks.onSyncStatus(payload);
 }
 
 let API_BASE = resolveApiBase();
@@ -163,12 +169,18 @@ export function checkAuth(opts = {}) {
             agentBadge.hidden = true;
             agentBadge.textContent = '0';
         }
+        if (typeof hooks.onAuthChange === 'function') {
+            hooks.onAuthChange({ authenticated: false, user: null });
+        }
         return false;
     }
     authOverlay?.classList.add('hidden');
     document.body.classList.remove('not-authenticated');
     if (state.authUser && navUsername) navUsername.innerText = `Hi, ${state.authUser.username}`;
     if (!opts.skipInboxRefresh && actions.refreshAgentInbox) actions.refreshAgentInbox().catch(() => {});
+    if (typeof hooks.onAuthChange === 'function') {
+        hooks.onAuthChange({ authenticated: true, user: state.authUser });
+    }
     return true;
 }
 

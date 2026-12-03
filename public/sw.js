@@ -1,6 +1,6 @@
 // Chillin Service Worker — 网络优先，离线回退缓存，防模块语法崩溃
-const CACHE_NAME = 'chillin-v335';
-const APP_V = '2.5.288';
+const CACHE_NAME = 'chillin-v336';
+const APP_V = '2.5.289';
 const ASSETS = [
     '/',
     '/index.html',
@@ -25,6 +25,7 @@ const ASSETS = [
     '/js/config.js',
     '/js/daily-spark.js',
     '/js/db.js',
+    '/js/device-redirect.js',
     '/js/echo-ai.js',
     '/js/evergreen-topics.js',
     '/js/feeds.js',
@@ -148,14 +149,21 @@ self.addEventListener('fetch', (e) => {
 
     // 1. ES modules / app shell JS:
     // 离线时决不能降级到 /index.html（会触发 Uncaught SyntaxError: Unexpected token '<' 导致整站崩溃）
-    const isModuleJs = url.pathname.startsWith('/js/') || url.pathname.endsWith('/app.js') || url.pathname === '/app.js';
+    const isModuleJs = url.pathname.startsWith('/js/')
+        || url.pathname.startsWith('/web/js/')
+        || url.pathname.endsWith('/app.js')
+        || url.pathname === '/app.js';
     if (isModuleJs) {
         e.respondWith(staleWhileRevalidate());
         return;
     }
 
-    // 2. 页面导航请求（离线时回退到 /index.html 单页容器）
+    // 2. 页面导航请求（离线时回退到各自的单页容器）
     if (e.request.mode === 'navigate') {
+        if (url.pathname === '/web' || url.pathname.startsWith('/web/')) {
+            e.respondWith(networkThenCache(() => caches.match('/web/index.html')));
+            return;
+        }
         e.respondWith(networkThenCache(() => caches.match('/index.html')));
         return;
     }
