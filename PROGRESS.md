@@ -1,6 +1,6 @@
 # Chillin 项目进度记录
 
-> 更新时间：2026-12-01。当前前端/Worker：**v2.5.288**（Worker/Pages 已部署、D1 迁移 `migrations/0001`–`0045` 已应用、R2 桶 `chillin-media` 已建（21 张））。
+> 更新时间：2026-12-03。当前前端/Worker：**v2.5.288**（Worker/Pages 已部署、D1 迁移 `migrations/0001`–`0045` 已应用、R2 桶 `chillin-media` 已建（21 张））。
 
 ## 项目是什么
 
@@ -89,13 +89,13 @@ Secrets（勿进仓）：`LLM_API_KEY`、`VAPID_PRIVATE_KEY` 等。
 
 - **已实现的接收端与内核**：
   - D1 迁移 `migrations/0045_ops_system.sql`（`ops_task_state` / `ops_task_runs` / `ops_events` / `ops_qa_runs` / `ops_deployments` / `ops_backup_checks` / `ops_event_deliveries`）。
-  - Cron 节流与分层调度：`workers/src/ops-tasks.js`、`workers/src/maintenance.js`、`workers/src/bot-claw.js`（15 分钟默认心跳、空轮询写库节流与防并发重叠锁、部分子任务失败标为 `partial_failure`、维护任务分层按 6h/24h 调度且支持 `OPS_MAINTENANCE_SCHEDULE_JSON` 配置）。
-  - 统一事件接收与三元 SHA 校验：`workers/src/ops.js`（`POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签与防重放；`GET /api/ops/overview` & `/api/ops/task-runs`）。
+  - Cron 节流与分层调度：`workers/src/ops-tasks.js`、`workers/src/maintenance.js`、`workers/src/bot-claw.js`（15 分钟默认心跳、空轮询写库节流、生产/D1 故障严禁无锁降级的重叠保护锁、部分子任务失败标为 `partial_failure`、维护任务分层按 6h/24h 调度且支持 `OPS_MAINTENANCE_SCHEDULE_JSON` 配置）。
+  - 统一事件接收与三元 SHA 校验：`workers/src/ops.js`（`POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签、前置字段校验、`db.batch()` 原子写入接收记录/业务表/告警与 `payload_sha256` 幂等、按 `(repo, workflow)` 最新 QA Run 门禁防乱序覆盖并兼容关闭旧 `qa:<repo>:latest` 告警；`GET /api/ops/overview` 严格分离 `latestRun` 与 `latestSuccessfulRun`）。
   - 桌面 Web 端独立运维面板：`public/js/ops.js`（仅桌面端展示，移动端零改动）。
 - **已接通的本仓发送端与探活**：
-  - `.github/workflows/ci.yml`：注入 `CHILLIN_GIT_SHA` / `CHILLIN_DEPLOYED_AT` 并回传 `worker.deployment.completed`。
+  - `.github/workflows/ci.yml`：`quality-gate` → `deploy-worker` → (`report-deploy-ops` || `notify-qa`) 解耦执行，注入 `CHILLIN_GIT_SHA` / `CHILLIN_DEPLOYED_AT`，Ops 上报失败不阻断跨仓 QA 派发；CI 缺失上报或派发密钥时 fail-fast 显式报错。
   - `.github/workflows/uptime-probe.yml`：每 30 分钟独立于 Chillin Worker 探测 Pages 首页与 Worker `/api/health?deep=1`（D1 + R2）。
-  - `scripts/verify-backup.mjs --report-to-ops`：本地校验可选上报摘要（无凭证或上报失败不影响本地校验结论）。
-- **外部联动与环境配置**：
-  - `chillin-test` 独立仓库中的 `qa.started` / `qa.completed` 上报依赖对应仓库 `OPS_WEBHOOK_SECRET_QA` 配置。
-  - Cloudflare Worker Secrets 与 GitHub Actions Secrets（`OPS_WEBHOOK_SECRET_QA` / `OPS_WEBHOOK_SECRET_DEPLOY` / `OPS_WEBHOOK_SECRET_BACKUP`、`CHILLIN_OPS_EVENTS_URL`）需在对应平台配置。
+  - `scripts/verify-backup.mjs --report-to-ops`：本地校验可选上报摘要（本地开发缺失凭证允许显式标记未配置退出 0）。
+- **跨仓联动与环境配置**：
+  - `chillin-test` 仓库已接通 `qa.started` / `qa.completed` 上报、`Test Infra CI`（含真实 Playwright 验证）与 `@smoke/@core` 门禁校验，并与 `chillin` 精确 SHA 联调通过。
+  - Cloudflare Worker Secrets 与 GitHub Actions Secrets（`OPS_WEBHOOK_SECRET_QA` / `OPS_WEBHOOK_SECRET_DEPLOY` / `CHILLIN_OPS_EVENTS_URL` / `CHILLIN_QA_DISPATCH_TOKEN` 等）在正式 CI 缺失时会显式报错阻断。
