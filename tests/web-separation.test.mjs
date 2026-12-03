@@ -80,4 +80,19 @@ test('Web Separation - /web/ shell is isolated from PWA CSS and obeys CSP + Trus
     assert.doesNotMatch(appJs, /\.innerHTML\s*=/, '/web/app.js must use setHtml() instead of raw innerHTML');
     assert.match(appJs, /setHtml\(/, '/web/app.js should render via setHtml()');
     assert.doesNotMatch(appJs, /ok\s*\|\|\s*checkAuth\(\)/, '/web/app.js must never short-circuit checkAuth() after restoreCookieSession');
+
+    // Verify every relative import in public/web/ resolves to an existing file
+    const webFiles = [
+        path.join(root, 'public', 'web', 'app.js'),
+        ...(await fs.readdir(path.join(root, 'public', 'web', 'js')))
+            .filter((f) => f.endsWith('.js'))
+            .map((f) => path.join(root, 'public', 'web', 'js', f)),
+    ];
+    for (const file of webFiles) {
+        const src = await fs.readFile(file, 'utf8');
+        for (const m of src.matchAll(/import\s+(?:[\s\S]*?)\s+from\s+['"](\.[^'"]+)['"]/g)) {
+            const target = path.resolve(path.dirname(file), m[1].split('?')[0]);
+            await assert.doesNotReject(fs.access(target), `Missing import target ${m[1]} in ${path.relative(root, file)}`);
+        }
+    }
 });

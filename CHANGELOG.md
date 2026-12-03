@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-03T07:37:12.852Z · 提交数：604
+> 生成时间：2026-12-03T07:48:12.122Z · 提交数：605
 
 ## 2026-12-03
 
@@ -11,6 +11,7 @@
 
 ### 🐛 缺陷修复
 
+- **web**: always reveal auth or app screen on boot
 - **ops**: resolve legacy qa:<repo>:latest alert fingerprint on latest QA completion
 - **ops,ci**: guard QA alerts by latest run per workflow and decouple deploy-worker, ops-report, and notify-qa
 - **ops,claw**: make ops alert persistence atomic in D1 batch, add poll lock fault matrix, and fail-fast CI ops reporting

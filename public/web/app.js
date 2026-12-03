@@ -16,8 +16,8 @@ import {
     startAutoSyncEngine,
     syncFromApi,
 } from '../js/api.js';
-import { initWebRouter } from './router.js';
-import { webUi, WEB_VIEW_TITLES } from './ui.js';
+import { initWebRouter } from './js/router.js';
+import { webUi, WEB_VIEW_TITLES } from './js/ui.js';
 
 initAppTheme();
 
