@@ -56,6 +56,15 @@ function readPackageVersion() {
     }
 }
 
+function writeGithubOutput(status, reason = '') {
+    const outFile = process.env.GITHUB_OUTPUT;
+    if (!outFile) return;
+    try {
+        const cleanReason = String(reason || '').replace(/[\r\n]+/g, ' ').slice(0, 300);
+        fs.appendFileSync(outFile, `ops_status=${status}\nops_reason=${cleanReason}\n`, 'utf8');
+    } catch { /* ignore */ }
+}
+
 async function runCli() {
     const args = process.argv.slice(2);
     const getArg = (name) => {
@@ -64,15 +73,24 @@ async function runCli() {
     };
     const eventType = getArg('--event-type');
     const keyId = getArg('--key-id') || 'ci';
-    const url = process.env.CHILLIN_OPS_EVENTS_URL || '';
-    const secret = process.env.CHILLIN_OPS_WEBHOOK_SECRET || '';
+    const url = (process.env.CHILLIN_OPS_EVENTS_URL || '').trim();
+    const secret = (process.env.CHILLIN_OPS_WEBHOOK_SECRET || '').trim();
+    const isCi = process.env.GITHUB_ACTIONS === 'true';
 
     if (!eventType) {
+        writeGithubOutput('failed', 'Missing --event-type');
         console.error('Missing --event-type');
         process.exit(1);
     }
     if (!url || !secret) {
-        console.log(`::notice::CHILLIN_OPS_EVENTS_URL or secret not configured; skipping ${eventType} report.`);
+        const missing = [!url && 'CHILLIN_OPS_EVENTS_URL', !secret && 'CHILLIN_OPS_WEBHOOK_SECRET'].filter(Boolean).join(', ');
+        const reason = `Missing ops credentials (${missing})`;
+        writeGithubOutput('unconfigured', reason);
+        if (isCi) {
+            console.error(`::error::[ops-report] ${reason} for ${eventType}; refusing silent pass in GitHub Actions.`);
+            process.exit(1);
+        }
+        console.log(`[ops-report] UNCONFIGURED (local dev): ${reason}; skipped ${eventType}.`);
         return;
     }
 
@@ -100,8 +118,15 @@ async function runCli() {
         runUrl
     };
 
-    const res = await sendOpsEvent({ url, secret, keyId, payload });
-    console.log(`[ops-report] sent ${eventType} deliveryId=${res.deliveryId}`);
+    try {
+        const res = await sendOpsEvent({ url, secret, keyId, payload });
+        writeGithubOutput('sent', `deliveryId=${res.deliveryId}`);
+        console.log(`[ops-report] sent ${eventType} deliveryId=${res.deliveryId}`);
+    } catch (err) {
+        const reason = err && err.message ? err.message : String(err);
+        writeGithubOutput('failed', reason);
+        throw err;
+    }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

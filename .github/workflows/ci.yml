@@ -89,6 +89,7 @@ jobs:
             --var "CHILLIN_ENV:production"
 
       - name: Report Worker deployment result
+        id: report_deploy
         if: always()
         env:
           CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
@@ -100,6 +101,20 @@ jobs:
             --conclusion "${{ steps.deploy.outcome }}" \
             --started-at "${{ steps.meta.outputs.started_at }}" \
             --summary "Worker deploy (${GITHUB_SHA:0:7}): ${{ steps.deploy.outcome }}"
+
+      - name: Publish Deploy & Ops summary
+        if: always()
+        env:
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
+          OPS_STATUS: ${{ steps.report_deploy.outputs.ops_status || 'not_run' }}
+          OPS_REASON: ${{ steps.report_deploy.outputs.ops_reason || '' }}
+        run: |
+          {
+            echo "## Worker 部署与运维上报状态"
+            echo ""
+            echo "- **Worker 部署**：\`${DEPLOY_OUTCOME}\`"
+            echo "- **运维事件上报**：\`${OPS_STATUS}\`${OPS_REASON:+ (${OPS_REASON})}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   notify-qa:
     name: Dispatch Cross-Repo QA

@@ -180,26 +180,33 @@ export function evaluateVersionConsistency(qaLatest, deployLatest, runtime) {
     };
 }
 
-async function upsertOpsAlert(db, { source, taskKey, severity, fingerprint, title, summary, nowIso, resolved = false }) {
+function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, title, summary, nowIso, resolved = false }) {
     if (resolved) {
-        await db.prepare(
-            'UPDATE ops_events SET resolved_at = ?1 WHERE source = ?2 AND fingerprint = ?3 AND resolved_at IS NULL'
-        ).bind(nowIso, source, fingerprint).run();
-        return;
+        return [
+            db.prepare(
+                'UPDATE ops_events SET resolved_at = ?1 WHERE source = ?2 AND fingerprint = ?3 AND resolved_at IS NULL'
+            ).bind(nowIso, source, fingerprint)
+        ];
     }
-    const existing = await db.prepare(
-        'SELECT id, occurrence_count FROM ops_events WHERE source = ?1 AND fingerprint = ?2 AND resolved_at IS NULL ORDER BY id DESC LIMIT 1'
-    ).bind(source, fingerprint).first();
-    if (existing) {
-        await db.prepare(
-            'UPDATE ops_events SET occurrence_count = ?1, last_seen_at = ?2, summary = ?3 WHERE id = ?4'
-        ).bind(Number(existing.occurrence_count || 1) + 1, nowIso, summary, existing.id).run();
-    } else {
-        await db.prepare(`
+    return [
+        db.prepare(`
+            UPDATE ops_events
+            SET occurrence_count = occurrence_count + 1, last_seen_at = ?1, summary = ?2, title = ?3
+            WHERE id = (
+                SELECT id FROM ops_events
+                WHERE source = ?4 AND fingerprint = ?5 AND resolved_at IS NULL
+                ORDER BY id DESC LIMIT 1
+            )
+        `).bind(nowIso, summary, title, source, fingerprint),
+        db.prepare(`
             INSERT INTO ops_events (source, task_key, severity, fingerprint, title, summary, occurrence_count, first_seen_at, last_seen_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7)
-        `).bind(source, taskKey || null, severity, fingerprint, title, summary, nowIso).run();
-    }
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7
+            WHERE NOT EXISTS (
+                SELECT 1 FROM ops_events
+                WHERE source = ?1 AND fingerprint = ?4 AND resolved_at IS NULL
+            )
+        `).bind(source, taskKey || null, severity, fingerprint, title, summary, nowIso)
+    ];
 }
 
 /**
@@ -435,8 +442,10 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
     `).bind(deliveryId, eventType, rule.source, keyIdHeader || rule.source, payloadHash, nowIso);
 
+    const alertStmts = alertMeta ? buildOpsAlertStatements(db, alertMeta) : [];
+
     try {
-        await db.batch([deliveryStmt, businessStmt]);
+        await db.batch([deliveryStmt, businessStmt, ...alertStmts]);
     } catch (err) {
         const msg = String(err && err.message || '');
         if (/UNIQUE|constraint/i.test(msg)) {
@@ -451,14 +460,6 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
             }
         }
         throw err;
-    }
-
-    if (alertMeta) {
-        try {
-            await upsertOpsAlert(db, alertMeta);
-        } catch (err) {
-            console.error('[ops] upsertOpsAlert failed:', err);
-        }
     }
 
     return jsonResponse({ ok: true, deliveryId, eventType }, 200);

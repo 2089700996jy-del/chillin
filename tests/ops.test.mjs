@@ -695,3 +695,157 @@ sqliteTest('Ops ClawBot Poll Lock - 真实 D1 故障或生产缺表严禁无锁�
     assert.equal(externalCalls, 1, '非生产裁剪测试库缺表可兼容运行');
     assert.equal(resDevMissing.lockErrors, 0);
 });
+
+sqliteTest('Ops Alerts - SQLite Trigger 真实中途失败原子回滚、并发告警去重与成功恢复消警', async () => {
+    const db = await createTestDb();
+    const env = {
+        CHILLIN_GIT_SHA: SHA_A,
+        CHILLIN_ENV: 'production',
+        OPS_WEBHOOK_SECRET_QA: 'qa-secret-123'
+    };
+
+    // 1. 挂载真实 SQLite Trigger 拦截 ops_events 插入，验证业务表与 delivery_id 必须一同原子回滚
+    db.db.exec(`
+        CREATE TRIGGER fail_ops_events_insert BEFORE INSERT ON ops_events
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated_ops_events_trigger_failure');
+        END;
+    `);
+
+    const failReq = makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-trigger-fail-001',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '9101',
+            chillinSha: SHA_A,
+            conclusion: 'failure',
+            summary: 'Core E2E failed'
+        }
+    });
+
+    await assert.rejects(
+        () => handleInternalOpsEvent(failReq.clone(), env, db),
+        /simulated_ops_events_trigger_failure/,
+        '告警写入失败不得静默返回 200'
+    );
+
+    assert.equal(
+        await db.prepare("SELECT * FROM ops_event_deliveries WHERE delivery_id = 'qa-trigger-fail-001'").first(),
+        null,
+        'Trigger 中途失败后 ops_event_deliveries 必须回滚'
+    );
+    assert.equal(
+        await db.prepare("SELECT * FROM ops_qa_runs WHERE run_id = '9101'").first(),
+        null,
+        'Trigger 中途失败后 ops_qa_runs 必须回滚，不得留下无告警的半成品状态'
+    );
+    assert.equal(
+        (await db.prepare("SELECT COUNT(*) AS cnt FROM ops_events").first()).cnt,
+        0
+    );
+
+    // 2. 移除 Trigger 后用同一 delivery_id 重试：应全部原子落库并生成告警
+    db.db.exec('DROP TRIGGER fail_ops_events_insert;');
+    const retryRes = await handleInternalOpsEvent(failReq.clone(), env, db);
+    assert.equal(retryRes.status, 200);
+    assert.equal((await db.prepare("SELECT conclusion FROM ops_qa_runs WHERE run_id = '9101'").first()).conclusion, 'failure');
+    let alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0].occurrence_count, 1);
+
+    // 3. 并发重复投递同一 delivery_id 与不同 delivery_id 的失败事件：不得产生重复活跃告警
+    const diffDeliveryFailReq = (id, runId) => makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: id,
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId,
+            chillinSha: SHA_A,
+            conclusion: 'failure',
+            summary: 'Concurrent failure'
+        }
+    });
+
+    const [dupA, dupB, newFail] = await Promise.all([
+        handleInternalOpsEvent(failReq.clone(), env, db),
+        handleInternalOpsEvent(failReq.clone(), env, db),
+        handleInternalOpsEvent(diffDeliveryFailReq('qa-concurrent-fail-002', '9102'), env, db)
+    ]);
+    assert.equal(dupA.status, 200);
+    assert.equal(dupB.status, 200);
+    assert.equal(newFail.status, 200);
+
+    alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    assert.equal(alerts.length, 1, '并发失败事件不得创建重复活跃告警');
+    assert.equal(alerts[0].occurrence_count, 2, '同一 delivery_id 重复投递不累加，不同失败事件正确累加为 2');
+
+    // 4. 同一 delivery_id 不同载荷必须 409 拒绝
+    const conflictRes = await handleInternalOpsEvent(diffDeliveryFailReq('qa-trigger-fail-001', '9101'), env, db);
+    assert.equal(conflictRes.status, 409);
+
+    // 5. 后续成功事件（包括 Trigger 失败回滚与正常恢复）正确关闭对应告警
+    db.db.exec(`
+        CREATE TRIGGER fail_ops_events_resolve BEFORE UPDATE ON ops_events
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated_ops_events_resolve_failure');
+        END;
+    `);
+    const successReq = makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId: 'qa-resolve-ok-003',
+        payload: {
+            eventType: 'qa.completed',
+            repository: '2089700996jy-del/chillin-test',
+            runId: '9103',
+            chillinSha: SHA_A,
+            conclusion: 'success',
+            summary: 'Recovered'
+        }
+    });
+    await assert.rejects(() => handleInternalOpsEvent(successReq.clone(), env, db), /simulated_ops_events_resolve_failure/);
+    assert.equal(await db.prepare("SELECT * FROM ops_qa_runs WHERE run_id = '9103'").first(), null, '消警失败时业务写入同样必须回滚');
+
+    db.db.exec('DROP TRIGGER fail_ops_events_resolve;');
+    assert.equal((await handleInternalOpsEvent(successReq.clone(), env, db)).status, 200);
+    const activeAfterResolve = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    assert.equal(activeAfterResolve.length, 0, '后续成功事件必须关闭对应告警');
+});
+
+sqliteTest('Ops Report CLI - 本地开发允许未配置密钥但显式标出，GitHub Actions 缺失密钥必须非零失败', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'chillin-ops-report-'));
+    const outFile = path.join(tmpDir, 'github_output.txt');
+    const scriptPath = path.resolve('scripts/ops-report.mjs');
+
+    // 1. 本地开发：允许缺密钥退出 0，但必须明确输出 UNCONFIGURED
+    const localRes = await execFileAsync(process.execPath, [
+        scriptPath, '--event-type', 'worker.deployment.completed', '--conclusion', 'success'
+    ], {
+        env: { ...process.env, GITHUB_ACTIONS: '', CHILLIN_OPS_EVENTS_URL: '', CHILLIN_OPS_WEBHOOK_SECRET: '', GITHUB_OUTPUT: outFile }
+    });
+    assert.match(localRes.stdout, /UNCONFIGURED \(local dev\)/);
+    const localOut = await fs.readFile(outFile, 'utf8');
+    assert.match(localOut, /ops_status=unconfigured/);
+
+    // 2. 正式 GitHub Actions：缺失密钥必须非零退出且输出 ::error::
+    await fs.writeFile(outFile, '', 'utf8');
+    let ciErr = null;
+    try {
+        await execFileAsync(process.execPath, [
+            scriptPath, '--event-type', 'worker.deployment.completed', '--conclusion', 'success'
+        ], {
+            env: { ...process.env, GITHUB_ACTIONS: 'true', CHILLIN_OPS_EVENTS_URL: '', CHILLIN_OPS_WEBHOOK_SECRET: '', GITHUB_OUTPUT: outFile }
+        });
+    } catch (err) {
+        ciErr = err;
+    }
+    assert.ok(ciErr && ciErr.code !== 0, 'GitHub Actions 下缺失运维密钥绝不能静默返回 0');
+    assert.match(String(ciErr.stderr || ''), /::error::/);
+    const ciOut = await fs.readFile(outFile, 'utf8');
+    assert.match(ciOut, /ops_status=unconfigured/);
+});

@@ -3217,5 +3217,91 @@ integration('Bot - [对抗性审查] 存在待确认槽位时，「取消这个�
     assert.ok(!chatReply.includes('想改到几点'), '非提醒改写句绝不能被提醒路由劫持: ' + chatReply);
 });
 
+integration('ClawBot - [P1 轮询锁全故障矩阵] 生产/非生产 D1 故障拒放行、互斥跳过、成功与失败释放、过期重获与运维记账', async () => {
+    const db = createTestDb();
+    await seedUser(db, 1);
+    await seedAccount(db);
+    const nowMs = 1_796_000_000_000;
+
+    // 1. 生产环境 D1 获取锁失败时，严禁继续请求微信 getupdates
+    let getupdatesCalls = 0;
+    const origPrepare = db.prepare.bind(db);
+    db.prepare = (sql) => {
+        if (String(sql).includes('INTO ops_task_state') && String(sql).includes('ClawBot Poll Lock')) {
+            return { bind: () => ({ run: async () => { throw new Error('D1_ERROR: internal timeout'); } }) };
+        }
+        return origPrepare(sql);
+    };
+    const countFetch = async () => {
+        getupdatesCalls += 1;
+        return new Response(JSON.stringify({ ret: 0, msgs: [], get_updates_buf: '' }), { status: 200 });
+    };
+    const prodErr = await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, countFetch, { budgetMs: 0, nowMs });
+    assert.equal(getupdatesCalls, 0, '生产环境 D1 获取锁失败不得请求 getupdates');
+    assert.equal(prodErr.lockErrors, 1);
+    assert.equal(prodErr.errors, 1);
+
+    // 4. 非生产环境发生普通数据库故障时，同样不得误判为缺表并无锁放行
+    const nonProdErr = await pollClawAccounts({}, db, countFetch, { budgetMs: 0, nowMs });
+    assert.equal(getupdatesCalls, 0, '非生产环境普通数据库故障不得无锁放行');
+    assert.equal(nonProdErr.lockErrors, 1);
+
+    // 3. 非生产环境的裁剪测试库缺少 ops_task_state 时，允许受限的无锁降级
+    db.prepare = (sql) => {
+        if (String(sql).includes('INTO ops_task_state') && String(sql).includes('ClawBot Poll Lock')) {
+            return { bind: () => ({ run: async () => { throw new Error('no such table: ops_task_state'); } }) };
+        }
+        return origPrepare(sql);
+    };
+    const devMissing = await pollClawAccounts({}, db, countFetch, { budgetMs: 0, nowMs });
+    assert.equal(getupdatesCalls, 1, '非生产裁剪测试库缺表应允许受限降级');
+    assert.equal(devMissing.lockErrors, 0);
+
+    // 7. 恢复真实锁表后验证：锁故障通过 runScheduled 正确记入 ops_task_state / ops_task_runs
+    db.prepare = (sql) => {
+        if (String(sql).includes('INTO ops_task_state') && String(sql).includes('ClawBot Poll Lock')) {
+            return { bind: () => ({ run: async () => { throw new Error('D1_ERROR: lock backend down'); } }) };
+        }
+        return origPrepare(sql);
+    };
+    await runScheduled({ DB: db, CHILLIN_ENV: 'production' }, { cron: CLAW_CRON, scheduledTime: nowMs }, { budgetMs: 0, nowMs });
+    const opsState = await origPrepare("SELECT status, consecutive_failures, last_error_summary FROM ops_task_state WHERE task_key = 'bot_claw_poll'").first();
+    assert.equal(opsState.status, 'failed');
+    assert.equal(opsState.consecutive_failures, 1);
+    const opsRun = await origPrepare("SELECT status, summary FROM ops_task_runs WHERE task_key = 'bot_claw_poll' ORDER BY id DESC LIMIT 1").first();
+    assert.equal(opsRun.status, 'failed');
+    assert.match(opsRun.summary, /lockErrors=1/);
+
+    // 恢复真实 db.prepare
+    db.prepare = origPrepare;
+
+    // 2. 锁已被其他实例持有（未过期）时，本轮必须跳过
+    await db.prepare(`
+        INSERT OR REPLACE INTO ops_task_state (task_key, task_group, display_name, status, last_run_at, updated_at)
+        VALUES ('claw_poll_lock:1', 'lock', 'ClawBot Poll Lock', 'locked', ?1, ?2)
+    `).bind(new Date(nowMs + 30_000).toISOString(), new Date(nowMs).toISOString()).run();
+    const callsBeforeConflict = getupdatesCalls;
+    const heldRes = await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, countFetch, { budgetMs: 0, nowMs });
+    assert.equal(heldRes.skippedOverlap, 1);
+    assert.equal(getupdatesCalls, callsBeforeConflict, '锁被持有时不得请求 getupdates');
+
+    // 6. 锁过期后，后续轮询可以正常重新获得锁
+    const afterExpireMs = nowMs + 60_000;
+    const expiredRes = await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, countFetch, { budgetMs: 0, nowMs: afterExpireMs });
+    assert.equal(expiredRes.skippedOverlap, 0);
+    assert.equal(getupdatesCalls, callsBeforeConflict + 1, '锁过期后应重新获得锁并执行轮询');
+
+    // 5. 轮询成功与失败后，都要正确释放已获取的锁
+    const lockAfterSuccess = await db.prepare("SELECT * FROM ops_task_state WHERE task_key = 'claw_poll_lock:1'").first();
+    assert.equal(lockAfterSuccess, null, '轮询成功后必须释放锁');
+
+    const failFetch = async () => new Response('boom', { status: 500 });
+    await pollClawAccounts({ CHILLIN_ENV: 'production' }, db, failFetch, { budgetMs: 0, nowMs: afterExpireMs + 60_000 });
+    const acctAfterFail = await db.prepare('SELECT last_error FROM bot_claw_accounts WHERE id = 1').first();
+    assert.match(acctAfterFail.last_error, /500/, '拉取失败应记录 last_error');
+    const lockAfterFail = await db.prepare("SELECT * FROM ops_task_state WHERE task_key = 'claw_poll_lock:1'").first();
+    assert.equal(lockAfterFail, null, '轮询异常失败后也必须释放锁');
+});
+
 
 
