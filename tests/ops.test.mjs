@@ -752,7 +752,7 @@ sqliteTest('Ops Alerts - SQLite Trigger 真实中途失败原子回滚、并发�
     const retryRes = await handleInternalOpsEvent(failReq.clone(), env, db);
     assert.equal(retryRes.status, 200);
     assert.equal((await db.prepare("SELECT conclusion FROM ops_qa_runs WHERE run_id = '9101'").first()).conclusion, 'failure');
-    let alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    let alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:qa:latest' AND resolved_at IS NULL").all()).results;
     assert.equal(alerts.length, 1);
     assert.equal(alerts[0].occurrence_count, 1);
 
@@ -780,7 +780,7 @@ sqliteTest('Ops Alerts - SQLite Trigger 真实中途失败原子回滚、并发�
     assert.equal(dupB.status, 200);
     assert.equal(newFail.status, 200);
 
-    alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    alerts = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:qa:latest' AND resolved_at IS NULL").all()).results;
     assert.equal(alerts.length, 1, '并发失败事件不得创建重复活跃告警');
     assert.equal(alerts[0].occurrence_count, 2, '同一 delivery_id 重复投递不累加，不同失败事件正确累加为 2');
 
@@ -813,8 +813,74 @@ sqliteTest('Ops Alerts - SQLite Trigger 真实中途失败原子回滚、并发�
 
     db.db.exec('DROP TRIGGER fail_ops_events_resolve;');
     assert.equal((await handleInternalOpsEvent(successReq.clone(), env, db)).status, 200);
-    const activeAfterResolve = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:latest' AND resolved_at IS NULL").all()).results;
+    const activeAfterResolve = (await db.prepare("SELECT * FROM ops_events WHERE fingerprint = 'qa:2089700996jy-del/chillin-test:qa:latest' AND resolved_at IS NULL").all()).results;
     assert.equal(activeAfterResolve.length, 0, '后续成功事件必须关闭对应告警');
+});
+
+sqliteTest('Ops QA Out-of-Order - 乱序完成、运行中屏蔽旧失败、迟到 started 与多 workflow 隔离', async () => {
+    const db = await createTestDb();
+    await seedUser(db, 1, 'owner');
+    const env = {
+        CHILLIN_GIT_SHA: SHA_B,
+        CHILLIN_ENV: 'production',
+        OPS_WEBHOOK_SECRET_QA: 'qa-secret-123'
+    };
+
+    const sendQa = (deliveryId, payload) => handleInternalOpsEvent(makeSignedRequest({
+        secret: env.OPS_WEBHOOK_SECRET_QA,
+        keyId: 'qa',
+        deliveryId,
+        payload: { repository: '2089700996jy-del/chillin-test', workflow: 'Chillin QA Suite', ...payload }
+    }), env, db);
+
+    const fp = 'qa:2089700996jy-del/chillin-test:Chillin QA Suite:latest';
+
+    // 场景 A: A 先启动、B 后启动，B 成功先完成，A 失败后完成 -> 不得因旧 A 失败重建活跃告警
+    assert.equal((await sendQa('ooo-a-start-1', { eventType: 'qa.started', runId: '1001', chillinSha: SHA_A, startedAt: '2026-12-03T01:00:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-b-start-1', { eventType: 'qa.started', runId: '1002', chillinSha: SHA_B, startedAt: '2026-12-03T01:01:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-b-ok-1', { eventType: 'qa.completed', runId: '1002', chillinSha: SHA_B, conclusion: 'success', startedAt: '2026-12-03T01:01:00Z', completedAt: '2026-12-03T01:02:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-a-fail-1', { eventType: 'qa.completed', runId: '1001', chillinSha: SHA_A, conclusion: 'failure', startedAt: '2026-12-03T01:00:00Z', completedAt: '2026-12-03T01:03:00Z' })).status, 200);
+
+    let activeAlerts = (await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results;
+    assert.equal(activeAlerts.length, 0, '场景 A: 新任务 B 已成功，旧任务 A 迟到失败不得创建活跃告警');
+    const rowB1 = await db.prepare("SELECT status, conclusion FROM ops_qa_runs WHERE run_id = '1002'").first();
+    assert.equal(rowB1.conclusion, 'success');
+
+    // 已完成的 B 收到迟到 qa.started，不能退回 started
+    assert.equal((await sendQa('ooo-b-late-start', { eventType: 'qa.started', runId: '1002', chillinSha: SHA_B, startedAt: '2026-12-03T01:01:00Z' })).status, 200);
+    const rowB1After = await db.prepare("SELECT status, conclusion FROM ops_qa_runs WHERE run_id = '1002'").first();
+    assert.equal(rowB1After.status, 'completed');
+    assert.equal(rowB1After.conclusion, 'success');
+
+    // 场景 B: C 先启动、D 后启动，D 失败先完成，C 成功后完成 -> 旧 C 成功不得关闭 D 的失败告警
+    assert.equal((await sendQa('ooo-c-start-1', { eventType: 'qa.started', runId: '1003', chillinSha: SHA_A, startedAt: '2026-12-03T02:00:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-d-start-1', { eventType: 'qa.started', runId: '1004', chillinSha: SHA_B, startedAt: '2026-12-03T02:01:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-d-fail-1', { eventType: 'qa.completed', runId: '1004', chillinSha: SHA_B, conclusion: 'failure', startedAt: '2026-12-03T02:01:00Z', completedAt: '2026-12-03T02:02:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-c-ok-1', { eventType: 'qa.completed', runId: '1003', chillinSha: SHA_A, conclusion: 'success', startedAt: '2026-12-03T02:00:00Z', completedAt: '2026-12-03T02:03:00Z' })).status, 200);
+
+    activeAlerts = (await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results;
+    assert.equal(activeAlerts.length, 1, '场景 B: 旧任务 C 迟到成功不得关闭新任务 D 的失败告警');
+    assert.equal(activeAlerts[0].occurrence_count, 1);
+
+    // 场景 C: 新任务 E 正在运行 (started)，旧任务 F 迟到失败 -> 不得创建或累加告警
+    assert.equal((await sendQa('ooo-e-start-1', { eventType: 'qa.started', runId: '1005', chillinSha: SHA_B, startedAt: '2026-12-03T03:01:00Z' })).status, 200);
+    assert.equal((await sendQa('ooo-f-fail-1', { eventType: 'qa.completed', runId: '1004', runAttempt: 2, chillinSha: SHA_A, conclusion: 'failure', startedAt: '2026-12-03T02:59:00Z', completedAt: '2026-12-03T03:02:00Z' })).status, 200);
+    activeAlerts = (await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results;
+    assert.equal(activeAlerts.length, 1);
+    assert.equal(activeAlerts[0].occurrence_count, 1, '新任务 E 运行中时，旧任务迟到失败不得累加告警计数');
+
+    // 不同 workflow 隔离：另一个 workflow 失败与成功不影响 Chillin QA Suite
+    const otherWfFp = 'qa:2089700996jy-del/chillin-test:Nightly Full:latest';
+    assert.equal((await sendQa('ooo-other-fail', { workflow: 'Nightly Full', eventType: 'qa.completed', runId: '2001', chillinSha: SHA_A, conclusion: 'failure', startedAt: '2026-12-03T03:05:00Z' })).status, 200);
+    assert.equal((await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(otherWfFp).all()).results.length, 1);
+    assert.equal((await sendQa('ooo-other-ok', { workflow: 'Nightly Full', eventType: 'qa.completed', runId: '2002', chillinSha: SHA_B, conclusion: 'success', startedAt: '2026-12-03T03:06:00Z' })).status, 200);
+    assert.equal((await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(otherWfFp).all()).results.length, 0);
+    // Chillin QA Suite 告警仍然保持活跃（未受 Nightly Full 成功影响）
+    assert.equal((await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results.length, 1);
+
+    // 新任务 E 最终成功完成 -> 关闭 Chillin QA Suite 活跃告警
+    assert.equal((await sendQa('ooo-e-ok-1', { eventType: 'qa.completed', runId: '1005', chillinSha: SHA_B, conclusion: 'success', startedAt: '2026-12-03T03:01:00Z', completedAt: '2026-12-03T03:10:00Z' })).status, 200);
+    assert.equal((await db.prepare('SELECT * FROM ops_events WHERE fingerprint = ?1 AND resolved_at IS NULL').bind(fp).all()).results.length, 0, '最新任务 E 成功后应关闭对应活跃告警');
 });
 
 sqliteTest('Ops Report CLI - 本地开发允许未配置密钥但显式标出，GitHub Actions 缺失密钥必须非零失败', async () => {

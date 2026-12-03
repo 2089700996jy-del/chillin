@@ -180,7 +180,69 @@ export function evaluateVersionConsistency(qaLatest, deployLatest, runtime) {
     };
 }
 
-function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, title, summary, nowIso, resolved = false }) {
+const LATEST_QA_RUN_ORDER_SQL = `
+    COALESCE(started_at, received_at) DESC,
+    CASE WHEN run_id GLOB '[0-9]*' AND run_id NOT GLOB '*[^0-9]*' THEN CAST(run_id AS INTEGER) ELSE 0 END DESC,
+    run_id DESC,
+    run_attempt DESC,
+    id DESC
+`;
+
+function buildOpsAlertStatements(db, { source, taskKey, severity, fingerprint, title, summary, nowIso, resolved = false, qaGuard = null }) {
+    if (qaGuard) {
+        const { repo, workflow, runId, runAttempt } = qaGuard;
+        const latestRunSubquery = `
+            SELECT run_id, run_attempt, status, conclusion
+            FROM ops_qa_runs
+            WHERE repository = ?1 AND workflow = ?2
+            ORDER BY ${LATEST_QA_RUN_ORDER_SQL}
+            LIMIT 1
+        `;
+        if (resolved) {
+            return [
+                db.prepare(`
+                    UPDATE ops_events
+                    SET resolved_at = ?5
+                    WHERE source = 'qa' AND fingerprint = ?6 AND resolved_at IS NULL
+                      AND EXISTS (
+                          SELECT 1 FROM (${latestRunSubquery}) latest
+                          WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
+                            AND latest.status = 'completed' AND latest.conclusion = 'success'
+                      )
+                `).bind(repo, workflow, runId, runAttempt, nowIso, fingerprint)
+            ];
+        }
+        return [
+            db.prepare(`
+                UPDATE ops_events
+                SET occurrence_count = occurrence_count + 1, last_seen_at = ?5, summary = ?6, title = ?7
+                WHERE id = (
+                    SELECT id FROM ops_events
+                    WHERE source = 'qa' AND fingerprint = ?8 AND resolved_at IS NULL
+                    ORDER BY id DESC LIMIT 1
+                )
+                  AND EXISTS (
+                      SELECT 1 FROM (${latestRunSubquery}) latest
+                      WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
+                        AND latest.status = 'completed' AND latest.conclusion != 'success'
+                  )
+            `).bind(repo, workflow, runId, runAttempt, nowIso, summary, title, fingerprint),
+            db.prepare(`
+                INSERT INTO ops_events (source, task_key, severity, fingerprint, title, summary, occurrence_count, first_seen_at, last_seen_at)
+                SELECT 'qa', NULL, ?5, ?6, ?7, ?8, 1, ?9, ?9
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM ops_events
+                    WHERE source = 'qa' AND fingerprint = ?6 AND resolved_at IS NULL
+                )
+                  AND EXISTS (
+                      SELECT 1 FROM (${latestRunSubquery}) latest
+                      WHERE latest.run_id = ?3 AND latest.run_attempt = ?4
+                        AND latest.status = 'completed' AND latest.conclusion != 'success'
+                  )
+            `).bind(repo, workflow, runId, runAttempt, severity, fingerprint, title, summary, nowIso)
+        ];
+    }
+
     if (resolved) {
         return [
             db.prepare(
@@ -301,6 +363,7 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
         const startedAt = payload.startedAt ? sanitizeOpsText(payload.startedAt, 40) : nowIso;
         const completedAt = isCompleted ? sanitizeOpsText(payload.completedAt || nowIso, 40) : null;
 
+        const qaWorkflow = workflow || 'qa';
         businessStmt = db.prepare(`
             INSERT INTO ops_qa_runs (
                 delivery_id, repository, workflow, run_id, run_attempt, chillin_sha, qa_sha,
@@ -322,7 +385,7 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
                 updated_at = excluded.updated_at
             WHERE ops_qa_runs.status != 'completed' OR excluded.status = 'completed'
         `).bind(
-            deliveryId, repo, workflow || 'qa', runId, runAttempt, chillinSha, qaSha,
+            deliveryId, repo, qaWorkflow, runId, runAttempt, chillinSha, qaSha,
             isCompleted ? 'completed' : 'started', conclusion,
             passed.value, failed.value, skipped.value,
             summary, runUrl, startedAt, completedAt, nowIso
@@ -332,11 +395,12 @@ export async function handleInternalOpsEvent(request, env, db, nowMs = Date.now(
             alertMeta = {
                 source: 'qa',
                 severity: 'error',
-                fingerprint: `qa:${repo}:latest`,
+                fingerprint: `qa:${repo}:${qaWorkflow}:latest`,
                 title: `跨仓 QA 测试失败 (${chillinSha.slice(0, 7)})`,
                 summary: summary || `结论: ${conclusion}`,
                 nowIso,
-                resolved: conclusion === 'success'
+                resolved: conclusion === 'success',
+                qaGuard: { repo, workflow: qaWorkflow, runId, runAttempt }
             };
         }
     } else if (eventType === 'worker.deployment.completed') {
@@ -552,7 +616,7 @@ export async function handleOpsApi(path, method, url, env, db, userId, appVersio
             db.prepare("SELECT * FROM ops_task_state WHERE task_group != 'lock' ORDER BY task_group ASC, task_key ASC").all(),
             db.prepare("SELECT * FROM ops_task_runs WHERE run_kind != 'heartbeat' ORDER BY id DESC LIMIT 30").all(),
             db.prepare('SELECT * FROM ops_events ORDER BY CASE WHEN resolved_at IS NULL THEN 0 ELSE 1 END, last_seen_at DESC LIMIT 30').all(),
-            db.prepare('SELECT * FROM ops_qa_runs ORDER BY COALESCE(started_at, received_at) DESC, id DESC LIMIT 15').all(),
+            db.prepare(`SELECT * FROM ops_qa_runs ORDER BY ${LATEST_QA_RUN_ORDER_SQL} LIMIT 15`).all(),
             db.prepare('SELECT * FROM ops_deployments ORDER BY completed_at DESC, id DESC LIMIT 15').all(),
             db.prepare('SELECT * FROM ops_backup_checks ORDER BY received_at DESC, id DESC LIMIT 30').all()
         ]);

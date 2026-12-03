@@ -55,6 +55,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      deploy_outcome: ${{ steps.deploy.outcome }}
+      started_at: ${{ steps.meta.outputs.started_at }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,49 +91,81 @@ jobs:
             --var "CHILLIN_DEPLOYED_AT:${DEPLOYED_AT}" \
             --var "CHILLIN_ENV:production"
 
-      - name: Report Worker deployment result
-        id: report_deploy
+      - name: Publish Worker deploy summary
         if: always()
+        env:
+          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
+        run: |
+          {
+            echo "## Worker 部署状态"
+            echo ""
+            echo "- **Worker 部署结果**：\`${DEPLOY_OUTCOME}\`（SHA \`${GITHUB_SHA:0:7}\`）"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  report-deploy-ops:
+    name: Report Deploy to Ops
+    needs: [quality-gate, deploy-worker]
+    if: always() && needs.quality-gate.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.deploy-worker.result == 'success' || needs.deploy-worker.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Report Worker deployment result to Ops
+        id: report_deploy
         env:
           CHILLIN_OPS_EVENTS_URL: ${{ secrets.CHILLIN_OPS_EVENTS_URL }}
           CHILLIN_OPS_WEBHOOK_SECRET: ${{ secrets.OPS_WEBHOOK_SECRET_DEPLOY }}
         run: |
+          DEPLOY_CONCLUSION="${{ needs.deploy-worker.outputs.deploy_outcome || needs.deploy-worker.result }}"
           node scripts/ops-report.mjs \
             --event-type worker.deployment.completed \
             --key-id deploy \
-            --conclusion "${{ steps.deploy.outcome }}" \
-            --started-at "${{ steps.meta.outputs.started_at }}" \
-            --summary "Worker deploy (${GITHUB_SHA:0:7}): ${{ steps.deploy.outcome }}"
+            --conclusion "${DEPLOY_CONCLUSION}" \
+            --started-at "${{ needs.deploy-worker.outputs.started_at }}" \
+            --summary "Worker deploy (${GITHUB_SHA:0:7}): ${DEPLOY_CONCLUSION}"
 
-      - name: Publish Deploy & Ops summary
+      - name: Publish Ops reporting summary
         if: always()
         env:
-          DEPLOY_OUTCOME: ${{ steps.deploy.outcome || 'unknown' }}
+          DEPLOY_RESULT: ${{ needs.deploy-worker.outputs.deploy_outcome || needs.deploy-worker.result }}
           OPS_STATUS: ${{ steps.report_deploy.outputs.ops_status || 'not_run' }}
           OPS_REASON: ${{ steps.report_deploy.outputs.ops_reason || '' }}
         run: |
           {
-            echo "## Worker 部署与运维上报状态"
+            echo "## 运维事件上报状态（部署）"
             echo ""
-            echo "- **Worker 部署**：\`${DEPLOY_OUTCOME}\`"
-            echo "- **运维事件上报**：\`${OPS_STATUS}\`${OPS_REASON:+ (${OPS_REASON})}"
+            echo "- **Worker 部署结果**：\`${DEPLOY_RESULT}\`"
+            echo "- **Ops 事件上报**：\`${OPS_STATUS}\`${OPS_REASON:+ (${OPS_REASON})}"
           } >> "$GITHUB_STEP_SUMMARY"
 
   notify-qa:
     name: Dispatch Cross-Repo QA
     needs: [quality-gate, deploy-worker]
-    if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.quality-gate.result == 'success' && needs.deploy-worker.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Trigger chillin-test repository_dispatch
+        id: dispatch
         env:
           DISPATCH_TOKEN: ${{ secrets.CHILLIN_QA_DISPATCH_TOKEN }}
           EVENT_BEFORE: ${{ github.event.before || '' }}
         run: |
           if [ -z "$DISPATCH_TOKEN" ]; then
-            echo "::notice::CHILLIN_QA_DISPATCH_TOKEN secret is not configured; skipping cross-repo QA dispatch."
-            exit 0
+            echo "::error::CHILLIN_QA_DISPATCH_TOKEN secret is not configured; cross-repo QA was NOT dispatched."
+            {
+              echo "## 跨仓 QA 触发状态"
+              echo ""
+              echo "- **QA 触发结果**：\`unconfigured\`（缺少 \`CHILLIN_QA_DISPATCH_TOKEN\`，未派发 QA，**绝不视为 QA 通过**）"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
           curl -fsSL -X POST \
             -H "Accept: application/vnd.github+json" \
@@ -147,3 +182,8 @@ jobs:
                 repository: process.env.GITHUB_REPOSITORY || ""
               }
             }))')"
+          {
+            echo "## 跨仓 QA 触发状态"
+            echo ""
+            echo "- **QA 触发结果**：\`dispatched\`（已派发 SHA \`${GITHUB_SHA:0:7}\` 至 \`chillin-test\`；测试实际结论以 \`chillin-test\` 执行回传为准）"
+          } >> "$GITHUB_STEP_SUMMARY"
