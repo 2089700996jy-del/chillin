@@ -268,32 +268,6 @@ export function renderOpsView() {
         ? `距上次导出 ${guard.daysSince ?? 0} 天`
         : '尚未导出备份';
 
-    const attentionItems = [...(isAdmin ? s.attentionItems : [])];
-    if (guard.overdue) {
-        attentionItems.unshift({
-            label: `本地全量备份已超过 ${guard.intervalDays} 天未导出`,
-            seg: 'backup-now',
-            cta: '立即导出',
-        });
-    }
-
-    const attentionHtml = attentionItems.length
-        ? `
-            <div class="web-card-surface">
-                <div class="web-section-head">
-                    <span>待处理提醒 (${attentionItems.length})</span>
-                    <span class="web-list-meta">仅在有待办时显示</span>
-                </div>
-                ${attentionItems.slice(0, 6).map((item) => `
-                    <div class="web-list-row">
-                        <span>${escapeHtml(item.label)}</span>
-                        <button type="button" class="web-btn-inline-pill web-press" data-attention-target="${escapeHtml(item.seg)}">${escapeHtml(item.cta)} →</button>
-                    </div>
-                `).join('')}
-            </div>
-        `
-        : '';
-
     const showInspector = isAdmin && (webUi.opsSegment !== 'overview' || webUi.shaOpen);
     const inspectorHtml = showInspector ? renderAdminInspector(s, overview, guard) : '';
 
@@ -367,7 +341,7 @@ export function renderOpsView() {
                 </div>
                 <div>
                     <div class="web-guard-val">${escapeHtml(guardDaysText)}</div>
-                    <div class="web-guard-sub">本地 ZIP 守护${guard.overdue ? '待导出' : '正常'} · ${escapeHtml(APP_BUILD_LABEL)}</div>
+                    <div class="web-guard-sub">本地 ZIP 守护${guard.overdue ? '已超期（建议导出）' : '正常'} · ${escapeHtml(APP_BUILD_LABEL)}</div>
                 </div>
                 <div class="web-wb-foot">
                     <button type="button" id="web-ops-backup" class="web-btn-obsidian web-press">导出备份</button>
@@ -377,7 +351,6 @@ export function renderOpsView() {
         </div>
 
         ${inspectorHtml}
-        ${attentionHtml}
 
         <div class="web-card-surface">
             <div class="web-section-head">
@@ -430,22 +403,6 @@ export function bindOpsViewHandlers(onRender) {
     };
 
     document.getElementById('web-ops-backup')?.addEventListener('click', (e) => triggerBackup(e.currentTarget));
-
-    document.querySelectorAll('[data-attention-target]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const target = btn.getAttribute('data-attention-target');
-            if (target === 'backup-now') {
-                triggerBackup(document.getElementById('web-ops-backup'));
-            } else if (target === 'sha') {
-                webUi.shaOpen = true;
-                if (webUi.opsSegment === 'overview') webUi.opsSegment = 'workers';
-                onRender('ops');
-            } else if (target) {
-                webUi.opsSegment = target;
-                onRender('ops');
-            }
-        });
-    });
 
     document.getElementById('web-ops-refresh')?.addEventListener('click', async () => {
         await fetchOpsOverview(() => onRender('ops'));
