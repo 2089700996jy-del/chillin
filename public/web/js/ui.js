@@ -38,7 +38,7 @@ export const WEB_VIEW_TITLES = {
     ops: '运维工作台',
     agent: 'Agent 协同',
     weeklies: '周记',
-    notes: '知识笔记',
+    notes: '笔记',
     feeds: '随手记',
-    bookmarks: '灵感收藏',
+    bookmarks: '收藏',
 };

@@ -78,7 +78,7 @@ function renderMessages(listEl) {
             stampLocalUpdate(note);
             state.notesDatabase.push(note);
             saveNotesDatabase();
-            showToast('已存为知识笔记', 'success');
+            showToast('已存为笔记', 'success');
             apiSyncNote(note, 'POST').catch(() => {});
         });
     });

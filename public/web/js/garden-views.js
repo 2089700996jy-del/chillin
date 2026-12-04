@@ -288,7 +288,7 @@ export function renderNotesView() {
 
     return `
         <div class="web-title-row">
-            <h1 class="web-page-title">知识笔记</h1>
+            <h1 class="web-page-title">笔记</h1>
             <div class="web-action-btns">
                 ${syncBadgeHtml()}
                 <button type="button" id="web-note-new" class="web-btn-obsidian web-press">新建笔记</button>
@@ -480,11 +480,11 @@ export function renderBookmarksView() {
                 </div>
             `;
         }).join('')
-        : '<div class="web-list-row"><span>暂无灵感收藏</span><span class="web-list-meta">—</span></div>';
+        : '<div class="web-list-row"><span>暂无收藏</span><span class="web-list-meta">—</span></div>';
 
     return `
         <div class="web-title-row">
-            <h1 class="web-page-title">灵感收藏</h1>
+            <h1 class="web-page-title">收藏</h1>
             <div class="web-action-btns">
                 <input id="web-bm-filter" class="web-input-sm web-filter-input" type="search" value="${escapeHtml(webUi.bookmarkQuery)}" placeholder="筛选收藏…" aria-label="筛选收藏">
                 ${syncBadgeHtml()}
@@ -531,7 +531,7 @@ export function bindBookmarksHandlers(onRender) {
         state.bookmarksDatabase.unshift(item);
         saveBookmarksDatabase();
         onRender('bookmarks');
-        showToast('已添加到灵感收藏', 'success');
+        showToast('已添加到收藏', 'success');
         apiSyncBookmark(item, 'POST').catch(() => {});
     });
 

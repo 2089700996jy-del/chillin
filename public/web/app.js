@@ -194,7 +194,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-app-version]').forEach((el) => {
         el.textContent = APP_BUILD_LABEL;
     });
-    document.title = `Chillin · ${APP_BUILD_LABEL}`;
 
     // 若浏览器此前注册过 PWA Service Worker，触发一次后台更新以清掉旧缓存规则
     if (typeof navigator !== 'undefined' && navigator.serviceWorker?.getRegistration) {

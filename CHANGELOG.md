@@ -1,12 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T06:16:14.410Z · 提交数：616
+> 生成时间：2026-12-04T06:27:01.320Z · 提交数：617
 
 ## 2026-12-04
 
 ### ✨ 新功能
 
+- add 14-day rhythm and memory walk to workbench
 - redesign web workbench layout and simplify agent view
 - **web**: bridge P2 weeklies/AI echo and P3 security/backup drawers
 - **web**: bridge P0 ops/search and P1 garden/agent features

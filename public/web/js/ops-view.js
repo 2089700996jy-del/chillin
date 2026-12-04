@@ -139,7 +139,7 @@ function collectAllItems() {
     for (const n of state.notesDatabase || []) {
         const text = (n.content || '').replace(/\s+/g, ' ').trim();
         items.push({
-            type: '知识笔记',
+            type: '笔记',
             title: n.title || '无标题笔记',
             excerpt: text.slice(0, 120) || n.title || '无标题笔记',
             ts: toTs(n),
@@ -174,9 +174,9 @@ function collectAllItems() {
     }
     for (const b of state.bookmarksDatabase || []) {
         items.push({
-            type: '灵感收藏',
+            type: '收藏',
             title: b.title || b.url || '未命名收藏',
-            excerpt: b.note || b.title || b.url || '灵感收藏',
+            excerpt: b.note || b.title || b.url || '收藏',
             ts: toTs(b),
             time: toLabelTime(b),
             view: 'bookmarks',
@@ -437,7 +437,7 @@ export function renderOpsView() {
             </div>
 
             <div class="web-wb-card web-wb-card--white">
-                <div class="web-kpi-head"><span>我的知识库</span><span>点击直达</span></div>
+                <div class="web-kpi-head"><span>我的记录</span><span>点击直达</span></div>
                 <div class="web-kb-grid">
                     <button type="button" class="web-kb-tile web-press" data-jump-view="feeds">
                         <div class="web-kb-num">${escapeHtml(String(feedsCount))}</div>
@@ -445,7 +445,7 @@ export function renderOpsView() {
                     </button>
                     <button type="button" class="web-kb-tile web-press" data-jump-view="notes">
                         <div class="web-kb-num">${escapeHtml(String(notesCount))}</div>
-                        <div class="web-kb-lbl">知识笔记</div>
+                        <div class="web-kb-lbl">笔记</div>
                     </button>
                     <button type="button" class="web-kb-tile web-press" data-jump-view="weeklies">
                         <div class="web-kb-num">${escapeHtml(String(weekliesCount))}</div>
@@ -453,7 +453,7 @@ export function renderOpsView() {
                     </button>
                     <button type="button" class="web-kb-tile web-press" data-jump-view="bookmarks">
                         <div class="web-kb-num">${escapeHtml(String(bookmarksCount))}</div>
-                        <div class="web-kb-lbl">灵感收藏</div>
+                        <div class="web-kb-lbl">收藏</div>
                     </button>
                 </div>
             </div>
