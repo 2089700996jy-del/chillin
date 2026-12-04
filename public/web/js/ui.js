@@ -1,12 +1,20 @@
 /**
- * Web UI navigation & ops state (isolated from PWA ui.js).
+ * Web UI navigation, ops, garden & agent state (isolated from PWA ui.js).
  */
 export const webUi = {
     currentView: 'ops',
     opsSegment: 'overview',
     shaOpen: false,
     opsOverview: null,
+    opsTaskRuns: null,
     opsError: null,
+    selectedNoteId: null,
+    creatingNote: false,
+    notePreview: false,
+    agentGoals: null,
+    agentApprovals: null,
+    clawStatus: null,
+    outreachStatus: null,
     syncMessage: '就绪',
     syncTone: 'info',
 };

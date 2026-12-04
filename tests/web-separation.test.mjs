@@ -80,7 +80,9 @@ test('Web Separation - /web/ shell is isolated from PWA CSS and obeys CSP + Trus
     assert.doesNotMatch(appJs, /\.innerHTML\s*=/, '/web/app.js must use setHtml() instead of raw innerHTML');
     assert.match(appJs, /setHtml\(/, '/web/app.js should render via setHtml()');
     assert.doesNotMatch(appJs, /ok\s*\|\|\s*checkAuth\(\)/, '/web/app.js must never short-circuit checkAuth() after restoreCookieSession');
-    assert.match(appJs, /canAccessOps/, '/web/app.js must guard /api/ops/overview for non-admin users to avoid 403');
+
+    const opsViewJs = await fs.readFile(path.join(root, 'public', 'web', 'js', 'ops-view.js'), 'utf8');
+    assert.match(opsViewJs, /canAccessOps/, '/web/js/ops-view.js must guard /api/ops/overview for non-admin users to avoid 403');
 
     // Verify every relative import in public/web/ resolves to an existing file
     const webFiles = [
@@ -94,6 +96,16 @@ test('Web Separation - /web/ shell is isolated from PWA CSS and obeys CSP + Trus
         for (const m of src.matchAll(/import\s+(?:[\s\S]*?)\s+from\s+['"](\.[^'"]+)['"]/g)) {
             const target = path.resolve(path.dirname(file), m[1].split('?')[0]);
             await assert.doesNotReject(fs.access(target), `Missing import target ${m[1]} in ${path.relative(root, file)}`);
+        }
+        for (const m of src.matchAll(/import\s*\{([^}]+)\}\s*from\s+['"](\.[^'"]+)['"]/g)) {
+            const target = path.resolve(path.dirname(file), m[2].split('?')[0]);
+            const targetSrc = await fs.readFile(target, 'utf8');
+            for (const spec of m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0].trim()).filter(Boolean)) {
+                const hasExport = new RegExp(
+                    `export\\s+(?:async\\s+)?(?:function|const|let|var)\\s+${spec}\\b|export\\s*\\{[^}]*\\b${spec}\\b`
+                ).test(targetSrc);
+                assert.ok(hasExport, `Missing named export "${spec}" in ${path.relative(root, target)} imported by ${path.relative(root, file)}`);
+            }
         }
     }
 });

@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-03T08:35:30.708Z · 提交数：607
+> 生成时间：2026-12-04T03:11:05.523Z · 提交数：608
 
 ## 2026-12-03
 
@@ -11,6 +11,7 @@
 
 ### 🐛 缺陷修复
 
+- **web**: guard /api/ops/overview for non-admin users
 - **web**: use parsed JSON response from apiRequest
 - **web**: fix relative import paths for router and ui in web app
 - **web**: always reveal auth or app screen on boot
