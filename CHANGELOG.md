@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T07:18:19.957Z · 提交数：621
+> 生成时间：2026-12-04T07:28:42.342Z · 提交数：622
 
 ## 2026-12-04
 
@@ -16,6 +16,7 @@
 
 ### 🐛 缺陷修复
 
+- locate ops attention directly, dedupe feed tags, and search tags in feeds
 - stop flagging low-frequency cron heartbeatStale as ops failure
 - hide noisy ops alerts from workbench home
 - **sw**: bypass /web/ in PWA service worker and update stale SW

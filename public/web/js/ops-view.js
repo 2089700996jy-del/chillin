@@ -135,7 +135,8 @@ function computeOpsSummary(overview) {
     }
     const failingTasks = tasks.filter((t) => {
         const st = String(t.status || '').toLowerCase();
-        return Number(t.consecutive_failures || 0) > 0 || st === 'failed' || st === 'error' || t.nearTimeout;
+        const isLongPoll = t.task_key === 'bot_claw_poll';
+        return Number(t.consecutive_failures || 0) > 0 || st === 'failed' || st === 'error' || (!isLongPoll && t.nearTimeout);
     });
     for (const t of failingTasks) {
         const reason = t.nearTimeout ? '接近超时' : `连续失败 ${t.consecutive_failures || 1} 次`;
