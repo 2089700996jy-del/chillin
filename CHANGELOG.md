@@ -1,12 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T07:55:54.270Z · 提交数：625
+> 生成时间：2026-12-04T08:17:49.074Z · 提交数：626
 
 ## 2026-12-04
 
 ### ✨ 新功能
 
+- add prompts subtab to web bookmarks view
 - auto-refresh ops status on focus and pending QA
 - show QA and deploy status details in SHA panel
 - add 14-day rhythm and memory walk to workbench

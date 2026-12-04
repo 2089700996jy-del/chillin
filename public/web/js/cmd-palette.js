@@ -22,6 +22,7 @@ const STATIC_COMMANDS = [
 function searchGardenItems(query) {
     const q = query.trim().toLowerCase();
     if (!q) return [];
+    const qTag = q.replace(/^#+/, '');
     const hits = [];
 
     for (const n of state.notesDatabase || []) {
@@ -34,16 +35,26 @@ function searchGardenItems(query) {
     }
     for (const f of state.feedsDatabase || []) {
         const text = f.content || '';
-        if (text.toLowerCase().includes(q)) {
+        const hitText = text.toLowerCase().includes(q) || (qTag && text.toLowerCase().includes(qTag));
+        const hitTag = Array.isArray(f.tags) && qTag && f.tags.some((t) => String(t || '').replace(/^#+/, '').toLowerCase().includes(qTag));
+        if (hitText || hitTag) {
             hits.push({ id: `feed:${f.id}`, label: `随手记 · ${text.slice(0, 42)}`, kbd: '随手记' });
             if (hits.length >= 10) break;
         }
     }
     for (const b of state.bookmarksDatabase || []) {
         const title = b.title || b.url || '';
-        if (title.toLowerCase().includes(q) || (b.url || '').toLowerCase().includes(q)) {
+        if (title.toLowerCase().includes(q) || (b.url || '').toLowerCase().includes(q) || (b.desc || '').toLowerCase().includes(q)) {
             hits.push({ id: `bookmark:${b.id}`, label: `收藏 · ${title.slice(0, 42)}`, kbd: '收藏' });
             if (hits.length >= 14) break;
+        }
+    }
+    for (const p of state.promptsDatabase || []) {
+        const title = p.title || '未命名提示词';
+        const content = p.content || '';
+        if (title.toLowerCase().includes(q) || content.toLowerCase().includes(q) || (p.scene || '').toLowerCase().includes(q)) {
+            hits.push({ id: `prompt:${p.id}`, label: `提示词 · ${title.slice(0, 42)}`, kbd: '提示词' });
+            if (hits.length >= 17) break;
         }
     }
     for (const w of state.database || []) {
@@ -51,7 +62,7 @@ function searchGardenItems(query) {
         const content = w.content || w.summary || '';
         if (title.toLowerCase().includes(q) || content.toLowerCase().includes(q)) {
             hits.push({ id: `weekly:${w.id}`, label: `周记 · ${title}`, kbd: '周记' });
-            if (hits.length >= 16) break;
+            if (hits.length >= 20) break;
         }
     }
     return hits;
@@ -75,9 +86,18 @@ export function bindCommandPalette({ onRefreshOps, onRender }) {
             window.location.hash = '#/weeklies';
             if (webUi.currentView === 'weeklies') onRender('weeklies');
         } else if (cmd.startsWith('feed:')) {
+            if (input.value.trim()) webUi.feedQuery = input.value.trim();
             window.location.hash = '#/feeds';
+            if (webUi.currentView === 'feeds') onRender('feeds');
         } else if (cmd.startsWith('bookmark:')) {
+            webUi.bookmarkTab = 'links';
             window.location.hash = '#/bookmarks';
+            if (webUi.currentView === 'bookmarks') onRender('bookmarks');
+        } else if (cmd.startsWith('prompt:')) {
+            webUi.bookmarkTab = 'prompts';
+            if (input.value.trim()) webUi.promptQuery = input.value.trim();
+            window.location.hash = '#/bookmarks';
+            if (webUi.currentView === 'bookmarks') onRender('bookmarks');
         } else if (cmd === 'sync') {
             syncFromApi(true).catch(() => {});
             onRefreshOps?.();

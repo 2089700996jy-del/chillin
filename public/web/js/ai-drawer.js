@@ -14,6 +14,27 @@ import {
 } from '../../js/api.js';
 import { webUi } from './ui.js';
 
+function findRelatedSources(text) {
+    const hay = String(text || '').toLowerCase();
+    if (!hay) return [];
+    const sources = [];
+    for (const n of state.notesDatabase || []) {
+        const title = String(n.title || '').trim();
+        if (title && hay.includes(title.toLowerCase())) {
+            sources.push({ type: 'note', id: n.id, label: `笔记 · ${title}` });
+            if (sources.length >= 4) return sources;
+        }
+    }
+    for (const w of state.database || []) {
+        const title = String(w.title || '').trim();
+        if (title && hay.includes(title.toLowerCase())) {
+            sources.push({ type: 'weekly', id: w.id, label: `周记 · ${title}` });
+            if (sources.length >= 4) return sources;
+        }
+    }
+    return sources;
+}
+
 function renderMessages(listEl) {
     if (!listEl) return;
     if (!webUi.aiHistory.length) {
@@ -39,6 +60,12 @@ function renderMessages(listEl) {
     }
 
     setHtml(listEl, webUi.aiHistory.map((m, idx) => {
+        const sources = m.role === 'assistant' && !m.pending && m.content
+            ? findRelatedSources(m.content)
+            : [];
+        const sourcesHtml = sources.length
+            ? `<div class="web-ai-actions">${sources.map((s) => `<button type="button" class="web-tag-pill web-press" data-ai-src="${escapeHtml(s.type)}" data-src-id="${escapeHtml(String(s.id))}">${escapeHtml(s.label)} →</button>`).join('')}</div>`
+            : '';
         const actionsHtml = m.role === 'assistant' && !m.pending && m.content
             ? `
                 <div class="web-ai-actions">
@@ -51,10 +78,42 @@ function renderMessages(listEl) {
         return `
             <div class="web-ai-msg ${m.role === 'user' ? 'is-user' : 'is-bot'}">
                 <div class="web-ai-bubble">${m.role === 'user' ? escapeHtml(m.content) : markdownToHtml(m.content || '…')}</div>
+                ${sourcesHtml}
                 ${actionsHtml}
             </div>
         `;
     }).join(''));
+
+    listEl.querySelectorAll('.wikilink-pill, [data-wikilink]').forEach((pill) => {
+        pill.addEventListener('click', (e) => {
+            e.preventDefault();
+            const target = (pill.getAttribute('data-target') || pill.getAttribute('data-wikilink') || pill.textContent || '').trim().toLowerCase();
+            const hit = (state.notesDatabase || []).find((n) => String(n.title || '').trim().toLowerCase() === target);
+            if (hit) {
+                webUi.creatingNote = false;
+                webUi.selectedNoteId = String(hit.id);
+                window.location.hash = '#/notes';
+            } else {
+                showToast(`未找到笔记「${target}」`, 'info');
+            }
+        });
+    });
+
+    listEl.querySelectorAll('[data-ai-src]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const type = btn.getAttribute('data-ai-src');
+            const id = btn.getAttribute('data-src-id');
+            if (type === 'note' && id) {
+                webUi.creatingNote = false;
+                webUi.selectedNoteId = id;
+                window.location.hash = '#/notes';
+            } else if (type === 'weekly' && id) {
+                webUi.creatingWeekly = false;
+                webUi.selectedWeeklyId = id;
+                window.location.hash = '#/weeklies';
+            }
+        });
+    });
 
     listEl.querySelectorAll('[data-ai-copy]').forEach((btn) => {
         btn.addEventListener('click', async () => {

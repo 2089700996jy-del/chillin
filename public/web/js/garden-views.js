@@ -11,6 +11,7 @@ import {
     apiSyncNote,
     apiSyncPrompt,
     apiSyncWeekly,
+    fetchWithFallback,
     saveBookmarksDatabase,
     saveDatabase,
     saveFeedsDatabase,
@@ -19,6 +20,12 @@ import {
     stampLocalUpdate,
     syncFromApi,
 } from '../../js/api.js';
+import {
+    extractWikilinks,
+    findBacklinks,
+    renderLocalGraph,
+    setupWikilinkAutocomplete,
+} from '../../js/wikilinks.js';
 import { webUi } from './ui.js';
 
 function syncBadgeHtml() {
@@ -164,6 +171,7 @@ export function renderFeedsView() {
                 <div class="web-action-btns">
                     <button type="button" id="web-feed-upload" class="web-btn-outline web-press">插入图片</button>
                     <span class="web-list-meta">${escapeHtml(String(feeds.length))} 条记录</span>
+                    ${feeds.length ? `<button type="button" id="web-feeds-to-note" class="web-btn-inline-pill web-press" title="把当前列表前 15 条随手记整理成笔记草稿">整理成笔记</button>` : ''}
                 </div>
                 <button type="submit" id="web-feed-submit" class="web-btn-obsidian web-press">发送随手记</button>
             </div>
@@ -176,6 +184,54 @@ export function renderFeedsView() {
 export function bindFeedsHandlers(onRender) {
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
+    });
+
+    document.getElementById('web-feeds-to-note')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        const allFeeds = state.feedsDatabase || [];
+        const q = webUi.feedQuery.trim().toLowerCase();
+        const qTag = q.replace(/^#+/, '');
+        const matched = (q
+            ? allFeeds.filter((f) => {
+                const hitText = String(f.content || '').toLowerCase().includes(q)
+                    || (qTag && String(f.content || '').toLowerCase().includes(qTag));
+                const hitTag = Array.isArray(f.tags) && qTag
+                    && f.tags.some((t) => String(t || '').replace(/^#+/, '').toLowerCase().includes(qTag));
+                return hitText || hitTag;
+            })
+            : allFeeds).slice(0, 15);
+        if (!matched.length) return;
+
+        btn.disabled = true;
+        btn.textContent = '整理中…';
+        const topic = webUi.feedQuery.trim() || '近期随手记';
+        const bullets = matched.map((f) => `- [${f.created_at || ''}] ${String(f.content || '').trim()}`).join('\n');
+        const noteTitles = (state.notesDatabase || []).map((n) => n.title).filter(Boolean).slice(0, 20).join('、');
+
+        let draftContent = `## ${topic} 梳理\n\n${bullets}`;
+        try {
+            const headers = { 'Content-Type': 'application/json' };
+            if (state.authToken) headers['Authorization'] = `Bearer ${state.authToken}`;
+            const prompt = `请把以下关于「${topic}」的随手记碎片整理成一篇结构清晰的 Markdown 笔记草稿（包含要点小标题、核心结论；若与已有笔记「${noteTitles}」相关，可用 [[笔记标题]] 标注双链）。只输出 Markdown 正文：\n\n${bullets}`;
+            const res = await fetchWithFallback('/api/ai/chat', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ question: prompt, stream: false, history: [] }),
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => null);
+                const reply = data?.reply || data?.answer || '';
+                if (reply.trim()) draftContent = reply.trim();
+            }
+        } catch { /* 离线或 AI 不可用时回退到本地清单草稿 */ }
+
+        const draftTitle = `${topic.replace(/^#+/, '')} 笔记整理`;
+        saveDraft(NOTE_DRAFT_KEY, { id: 'new', title: draftTitle, content: draftContent });
+        webUi.creatingNote = true;
+        webUi.noteDirty = true;
+        webUi.notePreview = false;
+        showToast('已生成笔记草稿，请在编辑器微调后保存', 'success');
+        window.location.hash = '#/notes';
     });
 
     const filterEl = document.getElementById('web-feed-filter');
@@ -294,6 +350,42 @@ export function renderNotesView() {
     const titleVal = useDraft ? draft.title : (webUi.creatingNote ? '' : (activeNote?.title || ''));
     const contentVal = useDraft ? draft.content : (webUi.creatingNote ? '' : (activeNote?.content || ''));
     const previewHtml = markdownToHtml(contentVal || '*暂无正文*');
+    const outgoing = extractWikilinks(contentVal || '');
+    const backlinks = titleVal ? findBacklinks(titleVal, webUi.creatingNote ? null : activeNote?.id, 'note') : [];
+
+    const outgoingHtml = outgoing.length
+        ? `<div class="web-links-strip"><span class="web-list-meta">出链:</span>${outgoing.map((t) => `<button type="button" class="wikilink-pill" data-wikilink="${escapeHtml(t)}">[[${escapeHtml(t)}]]</button>`).join('')}</div>`
+        : '';
+
+    const backlinksHtml = backlinks.length
+        ? `
+            <div class="web-backlinks-list">
+                <div class="web-list-meta" style="margin-bottom:4px;">反向引用 (${backlinks.length})</div>
+                ${backlinks.map((bl) => {
+                    const label = bl.type === 'weekly' ? '周记' : (bl.type === 'feed' ? '随手记' : '笔记');
+                    return `
+                        <button type="button" class="web-backlink-item web-press" data-jump-source="${escapeHtml(bl.type)}" data-source-id="${escapeHtml(String(bl.id))}" data-source-title="${escapeHtml(bl.title || '')}">
+                            <div class="web-recent-main">
+                                <span class="web-kbd">${escapeHtml(label)}</span>
+                                <strong>${escapeHtml(bl.title || '无标题')}</strong>
+                            </div>
+                            <span class="web-list-meta">${escapeHtml(bl.snippet || bl.date || '')}</span>
+                        </button>
+                    `;
+                }).join('')}
+            </div>
+        `
+        : '';
+
+    const linksPanelHtml = (outgoing.length || backlinks.length)
+        ? `
+            <div class="web-note-links-panel">
+                ${outgoingHtml}
+                ${backlinksHtml}
+                <canvas id="web-note-graph" class="web-note-graph" width="520" height="185" aria-label="笔记局部关系图"></canvas>
+            </div>
+        `
+        : '';
 
     return `
         <div class="web-title-row">
@@ -331,8 +423,14 @@ export function renderNotesView() {
 
                 ${webUi.notePreview
                     ? `<div id="web-note-preview-box" class="web-markdown-preview">${previewHtml}</div>`
-                    : `<textarea id="web-note-content" class="web-note-textarea" placeholder="支持 Markdown、粘贴图片、[[双向链接]] 与 Ctrl/Cmd+S 保存…" aria-label="笔记正文">${escapeHtml(contentVal)}</textarea>`
+                    : `<textarea id="web-note-content" class="web-note-textarea" placeholder="支持 Markdown、粘贴图片、输入 [[ 插入双链与 Ctrl/Cmd+S 保存…" aria-label="笔记正文">${escapeHtml(contentVal)}</textarea>`
                 }
+
+                <div class="web-editor-foot">
+                    <span id="web-note-word-count" class="web-list-meta">${escapeHtml(String(contentVal.length))} 字 · 出链 ${escapeHtml(String(outgoing.length))} · 反链 ${escapeHtml(String(backlinks.length))}</span>
+                    <span class="web-list-meta">输入 <code>[[</code> 关联其他笔记</span>
+                </div>
+                ${linksPanelHtml}
             </div>
         </div>
     `;
@@ -358,11 +456,15 @@ export function bindNotesHandlers(onRender) {
         const id = webUi.creatingNote ? 'new' : (webUi.selectedNoteId || '');
         const title = document.getElementById('web-note-title')?.value || '';
         const content = document.getElementById('web-note-content')?.value || '';
+        const wcEl = document.getElementById('web-note-word-count');
+        if (wcEl) wcEl.textContent = `${content.length} 字 · 编辑中`;
         saveDraft(NOTE_DRAFT_KEY, { id, title, content });
     };
 
+    const noteContentEl = document.getElementById('web-note-content');
     document.getElementById('web-note-title')?.addEventListener('input', markDirty);
-    document.getElementById('web-note-content')?.addEventListener('input', markDirty);
+    noteContentEl?.addEventListener('input', markDirty);
+    setupWikilinkAutocomplete(noteContentEl);
 
     bindImagePasteAndPick({
         textareaId: 'web-note-content',
@@ -372,6 +474,38 @@ export function bindNotesHandlers(onRender) {
     });
 
     bindWikilinkClicks(document.getElementById('web-note-preview-box'), onRender);
+    bindWikilinkClicks(document.querySelector('.web-note-links-panel'), onRender);
+
+    document.querySelectorAll('[data-jump-source]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const type = btn.getAttribute('data-jump-source');
+            const id = btn.getAttribute('data-source-id');
+            if (type === 'note' && id) {
+                webUi.creatingNote = false;
+                webUi.selectedNoteId = id;
+                onRender('notes');
+            } else if (type === 'weekly' && id) {
+                webUi.creatingWeekly = false;
+                webUi.selectedWeeklyId = id;
+                window.location.hash = '#/weeklies';
+            } else if (type === 'feed') {
+                const title = document.getElementById('web-note-title')?.value.trim() || '';
+                if (title) webUi.feedQuery = `[[${title}]]`;
+                window.location.hash = '#/feeds';
+            }
+        });
+    });
+
+    const graphCanvas = document.getElementById('web-note-graph');
+    if (graphCanvas) {
+        const titleVal = document.getElementById('web-note-title')?.value.trim() || '';
+        const contentVal = noteContentEl?.value ?? (document.getElementById('web-note-preview-box')?.textContent || '');
+        const outgoing = extractWikilinks(contentVal || '');
+        const backlinks = titleVal ? findBacklinks(titleVal, webUi.creatingNote ? null : webUi.selectedNoteId, 'note') : [];
+        if (titleVal || outgoing.length || backlinks.length) {
+            renderLocalGraph(graphCanvas, titleVal || '当前笔记', 'note', backlinks, outgoing);
+        }
+    }
 
     const notifyDraftSavedIfDirty = () => {
         if (webUi.noteDirty) showToast('草稿已自动暂存本地', 'info');
