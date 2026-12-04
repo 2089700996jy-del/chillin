@@ -1546,9 +1546,108 @@ html[data-theme="dark"] .web-top-pill.active {
     font-size: 13px;
 }
 
+.web-wb-lower {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 16px;
+    align-items: start;
+}
+
+.web-wb-side {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.web-mini-tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--bg);
+    padding: 3px;
+    border-radius: 999px;
+}
+
+.web-mini-tab {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.web-mini-tab.active {
+    background: var(--surface-obsidian);
+    color: var(--text-on-dark);
+}
+
+.web-rhythm-bars {
+    display: grid;
+    grid-template-columns: repeat(14, minmax(0, 1fr));
+    gap: 5px;
+    align-items: end;
+    height: 62px;
+    margin: 12px 0 10px;
+}
+
+.web-rhythm-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    gap: 4px;
+}
+
+.web-rhythm-bar {
+    width: 100%;
+    border-radius: 6px;
+    background: var(--surface-stone);
+    min-height: 6px;
+    transition: height var(--dur-base) var(--ease-spring), background-color var(--dur-fast) ease;
+}
+
+.web-rhythm-bar.is-active {
+    background: var(--text);
+}
+
+.web-tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.web-tag-pill {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+}
+
+.web-tag-pill:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+}
+
+.web-memory-quote {
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--text);
+    margin: 10px 0 12px;
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
 @media (max-width: 1024px) {
     .web-kpi-grid, .web-kpi-grid--3, .web-wb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .web-hero-main, .web-notes-workbench { grid-template-columns: 1fr; }
+    .web-hero-main, .web-notes-workbench, .web-wb-lower { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 720px) {

@@ -124,7 +124,7 @@ function computeOpsSummary(overview) {
     };
 }
 
-function collectRecentItems() {
+function collectAllItems() {
     const items = [];
     const toTs = (item) => {
         const raw = item.updated_at || item.created_at || item.date;
@@ -137,20 +137,113 @@ function collectRecentItems() {
     };
 
     for (const n of state.notesDatabase || []) {
-        items.push({ type: '知识笔记', title: n.title || '无标题笔记', ts: toTs(n), time: toLabelTime(n), view: 'notes', id: n.id });
+        const text = (n.content || '').replace(/\s+/g, ' ').trim();
+        items.push({
+            type: '知识笔记',
+            title: n.title || '无标题笔记',
+            excerpt: text.slice(0, 120) || n.title || '无标题笔记',
+            ts: toTs(n),
+            time: toLabelTime(n),
+            view: 'notes',
+            id: n.id,
+        });
     }
     for (const f of state.feedsDatabase || []) {
-        items.push({ type: '随手记', title: (f.content || '').replace(/\s+/g, ' ').trim().slice(0, 48) || '空白随手记', ts: toTs(f), time: toLabelTime(f), view: 'feeds', id: f.id });
+        const text = (f.content || '').replace(/\s+/g, ' ').trim();
+        items.push({
+            type: '随手记',
+            title: text.slice(0, 48) || '空白随手记',
+            excerpt: text.slice(0, 140) || '空白随手记',
+            ts: toTs(f),
+            time: toLabelTime(f),
+            view: 'feeds',
+            id: f.id,
+        });
     }
     for (const w of state.database || []) {
-        items.push({ type: '周记', title: w.title || `第 ${w.week || ''} 周周记`, ts: toTs(w), time: toLabelTime(w), view: 'weeklies', id: w.id });
+        const text = (w.content || '').replace(/\s+/g, ' ').trim();
+        items.push({
+            type: '周记',
+            title: w.title || `第 ${w.week || ''} 周周记`,
+            excerpt: text.slice(0, 120) || w.title || '周记',
+            ts: toTs(w),
+            time: toLabelTime(w),
+            view: 'weeklies',
+            id: w.id,
+        });
     }
     for (const b of state.bookmarksDatabase || []) {
-        items.push({ type: '灵感收藏', title: b.title || b.url || '未命名收藏', ts: toTs(b), time: toLabelTime(b), view: 'bookmarks', id: b.id });
+        items.push({
+            type: '灵感收藏',
+            title: b.title || b.url || '未命名收藏',
+            excerpt: b.note || b.title || b.url || '灵感收藏',
+            ts: toTs(b),
+            time: toLabelTime(b),
+            view: 'bookmarks',
+            id: b.id,
+        });
     }
 
     items.sort((a, b) => b.ts - a.ts);
-    return items.slice(0, 5);
+    return items;
+}
+
+function toLocalDayKey(ts) {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function computeRhythm14Days(allItems) {
+    const countsByDay = new Map();
+    for (const item of allItems) {
+        const key = toLocalDayKey(item.ts);
+        if (key) countsByDay.set(key, (countsByDay.get(key) || 0) + 1);
+    }
+
+    const days = [];
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    for (let i = 13; i >= 0; i--) {
+        const d = new Date(now.getTime() - i * 86400000);
+        const key = toLocalDayKey(d.getTime());
+        days.push({
+            key,
+            label: `${d.getMonth() + 1}/${d.getDate()}`,
+            count: countsByDay.get(key) || 0,
+        });
+    }
+
+    const maxCount = Math.max(1, ...days.map((d) => d.count));
+    const weekTotal = days.slice(7).reduce((sum, d) => sum + d.count, 0);
+    const activeDays = days.filter((d) => d.count > 0).length;
+
+    const tagCounts = new Map();
+    for (const f of state.feedsDatabase || []) {
+        for (const t of f.tags || []) {
+            const clean = String(t || '').trim();
+            if (clean) tagCounts.set(clean, (tagCounts.get(clean) || 0) + 1);
+        }
+    }
+    const topTags = [...tagCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 6)
+        .map(([tag, count]) => ({ tag, count }));
+
+    return { days, maxCount, weekTotal, activeDays, topTags };
+}
+
+function pickMemoryWalkItem(allItems) {
+    if (!allItems.length) return null;
+    const sevenDaysAgo = Date.now() - 7 * 86400000;
+    const older = allItems.filter((item) => item.ts > 0 && item.ts < sevenDaysAgo);
+    const pool = older.length ? older : allItems;
+    const dayIdx = Math.floor(Date.now() / 86400000);
+    const idx = Math.abs(dayIdx + (webUi.memorySeed || 0)) % pool.length;
+    return pool[idx];
 }
 
 function renderAdminInspector(s, overview, guard) {
@@ -271,7 +364,10 @@ export function renderOpsView() {
     const showInspector = isAdmin && (webUi.opsSegment !== 'overview' || webUi.shaOpen);
     const inspectorHtml = showInspector ? renderAdminInspector(s, overview, guard) : '';
 
-    const recent = collectRecentItems();
+    const allItems = collectAllItems();
+    const filter = webUi.recentFilter || 'all';
+    const filteredItems = filter === 'all' ? allItems : allItems.filter((item) => item.view === filter);
+    const recent = filteredItems.slice(0, 8);
     const recentHtml = recent.length
         ? recent.map((item) => `
             <button type="button" class="web-recent-row web-press" data-jump-view="${escapeHtml(item.view)}" data-item-id="${escapeHtml(String(item.id))}">
@@ -282,7 +378,35 @@ export function renderOpsView() {
                 <span class="web-list-meta">${escapeHtml(item.time)}</span>
             </button>
         `).join('')
-        : '<div class="web-list-row"><span>还没有记录，从上方「快速捕捉」写下第一条吧</span><span class="web-list-meta">—</span></div>';
+        : '<div class="web-list-row"><span>当前分类暂无记录</span><span class="web-list-meta">—</span></div>';
+
+    const rhythm = computeRhythm14Days(allItems);
+    const barsHtml = rhythm.days.map((d) => {
+        const pct = d.count ? Math.max(18, Math.round((d.count / rhythm.maxCount) * 100)) : 10;
+        const title = `${d.label} · ${d.count} 条`;
+        return `<div class="web-rhythm-col" title="${escapeHtml(title)}"><div class="web-rhythm-bar ${d.count ? 'is-active' : ''}" style="height:${pct}%;"></div></div>`;
+    }).join('');
+    const tagsHtml = rhythm.topTags.length
+        ? `<div class="web-tag-row">${rhythm.topTags.map((t) => `<button type="button" class="web-tag-pill web-press" data-tag-jump="${escapeHtml(t.tag)}">#${escapeHtml(t.tag)} · ${escapeHtml(String(t.count))}</button>`).join('')}</div>`
+        : '';
+
+    const memory = pickMemoryWalkItem(allItems);
+    const memoryHtml = memory
+        ? `
+            <div class="web-section-head">
+                <span>记忆漫步</span>
+                <button type="button" id="web-memory-next" class="web-btn-inline-pill web-press">换一条 ↻</button>
+            </div>
+            <p class="web-memory-quote">${escapeHtml(memory.excerpt)}</p>
+            <div class="web-wb-foot" style="margin-top:0;">
+                <span class="web-list-meta">${escapeHtml(memory.type)} · ${escapeHtml(memory.time)}</span>
+                <button type="button" class="web-btn-inline-pill web-press" data-jump-view="${escapeHtml(memory.view)}" data-item-id="${escapeHtml(String(memory.id))}">打开查看 →</button>
+            </div>
+        `
+        : `
+            <div class="web-section-head"><span>记忆漫步</span></div>
+            <div class="web-list-row"><span>写下几条随手记或笔记后，这里会定期带你重温旧灵感</span></div>
+        `;
 
     return `
         <div class="web-title-row">
@@ -352,12 +476,34 @@ export function renderOpsView() {
 
         ${inspectorHtml}
 
-        <div class="web-card-surface">
-            <div class="web-section-head">
-                <span>最近更新</span>
-                <span class="web-list-meta">点击直接打开</span>
+        <div class="web-wb-lower">
+            <div class="web-card-surface">
+                <div class="web-section-head">
+                    <span>最近更新</span>
+                    <div class="web-mini-tabs" role="tablist" aria-label="最近更新筛选">
+                        <button type="button" class="web-mini-tab ${filter === 'all' ? 'active' : ''}" data-recent-filter="all">全部</button>
+                        <button type="button" class="web-mini-tab ${filter === 'feeds' ? 'active' : ''}" data-recent-filter="feeds">随手记</button>
+                        <button type="button" class="web-mini-tab ${filter === 'notes' ? 'active' : ''}" data-recent-filter="notes">笔记</button>
+                        <button type="button" class="web-mini-tab ${filter === 'weeklies' ? 'active' : ''}" data-recent-filter="weeklies">周记</button>
+                    </div>
+                </div>
+                ${recentHtml}
             </div>
-            ${recentHtml}
+
+            <div class="web-wb-side">
+                <div class="web-card-surface">
+                    <div class="web-section-head">
+                        <span>近 14 天记录节奏</span>
+                        <span class="web-list-meta">本周 ${escapeHtml(String(rhythm.weekTotal))} 条 · 活跃 ${escapeHtml(String(rhythm.activeDays))} 天</span>
+                    </div>
+                    <div class="web-rhythm-bars" aria-label="近 14 天活跃度柱状图">${barsHtml}</div>
+                    ${tagsHtml}
+                </div>
+
+                <div class="web-card-surface">
+                    ${memoryHtml}
+                </div>
+            </div>
         </div>
     `;
 }
@@ -412,6 +558,27 @@ export function bindOpsViewHandlers(onRender) {
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
         fetchOpsOverview(() => onRender('ops'));
+    });
+
+    document.querySelectorAll('[data-recent-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            webUi.recentFilter = btn.getAttribute('data-recent-filter') || 'all';
+            onRender('ops');
+        });
+    });
+
+    document.querySelectorAll('[data-tag-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const tag = btn.getAttribute('data-tag-jump');
+            if (!tag) return;
+            webUi.feedQuery = `#${tag}`;
+            window.location.hash = '#/feeds';
+        });
+    });
+
+    document.getElementById('web-memory-next')?.addEventListener('click', () => {
+        webUi.memorySeed = (webUi.memorySeed || 0) + 1;
+        onRender('ops');
     });
 
     document.querySelectorAll('[data-jump-view]').forEach((btn) => {
