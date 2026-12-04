@@ -280,7 +280,7 @@ function computeRhythm14Days(allItems) {
     const tagCounts = new Map();
     for (const f of state.feedsDatabase || []) {
         for (const t of f.tags || []) {
-            const clean = String(t || '').trim();
+            const clean = String(t || '').replace(/^#+/, '').trim();
             if (clean) tagCounts.set(clean, (tagCounts.get(clean) || 0) + 1);
         }
     }
@@ -360,6 +360,20 @@ function renderAdminInspector(s, overview, guard) {
         `;
     }
 
+    const attentionBlock = s.attentionItems.length
+        ? `
+            <div style="border-top:1px solid var(--border);padding-top:10px;">
+                <div class="web-section-head"><span>当前待关注 (${s.attentionItems.length})</span></div>
+                ${s.attentionItems.map((item) => `
+                    <div class="web-list-row">
+                        <span>${escapeHtml(item.label)}</span>
+                        <button type="button" class="web-btn-inline-pill web-press" data-attention-target="${escapeHtml(item.seg)}">${escapeHtml(item.cta)} →</button>
+                    </div>
+                `).join('')}
+            </div>
+        `
+        : '';
+
     return `
         <div class="web-card-surface" style="display:flex;flex-direction:column;gap:12px;">
             <div class="web-controls-row" style="margin:0;">
@@ -373,6 +387,7 @@ function renderAdminInspector(s, overview, guard) {
                     <button type="button" class="web-btn-outline web-press" data-ops-seg="overview">收起</button>
                 </div>
             </div>
+            ${attentionBlock}
             <div id="web-sha-disclosure" class="web-disclosure ${webUi.shaOpen ? 'open' : ''}">
                 <div class="web-disclosure-inner">
                     <div class="web-sha-grid">
@@ -572,8 +587,34 @@ export function renderOpsView() {
 
 export function bindOpsViewHandlers(onRender) {
     document.getElementById('web-toggle-ops-drawer')?.addEventListener('click', () => {
-        webUi.opsSegment = webUi.opsSegment === 'overview' ? 'workers' : 'overview';
+        if (webUi.opsSegment !== 'overview') {
+            webUi.opsSegment = 'overview';
+            webUi.shaOpen = false;
+        } else {
+            const first = computeOpsSummary(webUi.opsOverview).attentionItems[0];
+            if (first?.seg === 'sha') {
+                webUi.opsSegment = 'workers';
+                webUi.shaOpen = true;
+            } else if (first?.seg === 'backup') {
+                webUi.opsSegment = 'backup';
+            } else {
+                webUi.opsSegment = 'workers';
+            }
+        }
         onRender('ops');
+    });
+
+    document.querySelectorAll('[data-attention-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-attention-target');
+            if (target === 'sha') {
+                webUi.shaOpen = true;
+                if (webUi.opsSegment === 'overview') webUi.opsSegment = 'workers';
+            } else if (target) {
+                webUi.opsSegment = target;
+            }
+            onRender('ops');
+        });
     });
 
     document.querySelectorAll('[data-ops-seg]').forEach((btn) => {

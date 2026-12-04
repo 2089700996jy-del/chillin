@@ -1,12 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T07:05:23.509Z · 提交数：620
+> 生成时间：2026-12-04T07:18:19.957Z · 提交数：621
 
 ## 2026-12-04
 
 ### ✨ 新功能
 
+- auto-refresh ops status on focus and pending QA
 - show QA and deploy status details in SHA panel
 - add 14-day rhythm and memory walk to workbench
 - redesign web workbench layout and simplify agent view

@@ -123,8 +123,15 @@ function bindWikilinkClicks(container, onRender) {
 export function renderFeedsView() {
     const allFeeds = state.feedsDatabase || [];
     const q = webUi.feedQuery.trim().toLowerCase();
+    const qTag = q.replace(/^#+/, '');
     const feeds = q
-        ? allFeeds.filter((f) => String(f.content || '').toLowerCase().includes(q))
+        ? allFeeds.filter((f) => {
+            const hitText = String(f.content || '').toLowerCase().includes(q)
+                || (qTag && String(f.content || '').toLowerCase().includes(qTag));
+            const hitTag = Array.isArray(f.tags) && qTag
+                && f.tags.some((t) => String(t || '').replace(/^#+/, '').toLowerCase().includes(qTag));
+            return hitText || hitTag;
+        })
         : allFeeds;
 
     const rows = feeds.length
