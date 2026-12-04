@@ -364,13 +364,12 @@ export function bindNotesHandlers(onRender) {
 
     bindWikilinkClicks(document.getElementById('web-note-preview-box'), onRender);
 
-    const confirmDiscardIfDirty = () => {
-        if (!webUi.noteDirty) return true;
-        return window.confirm('当前笔记有未保存的修改（草稿已暂存本地），确定切换吗？');
+    const notifyDraftSavedIfDirty = () => {
+        if (webUi.noteDirty) showToast('草稿已自动暂存本地', 'info');
     };
 
     document.getElementById('web-note-new')?.addEventListener('click', () => {
-        if (!confirmDiscardIfDirty()) return;
+        notifyDraftSavedIfDirty();
         webUi.noteDirty = false;
         webUi.creatingNote = true;
         webUi.notePreview = false;
@@ -380,7 +379,7 @@ export function bindNotesHandlers(onRender) {
 
     document.querySelectorAll('[data-select-note]').forEach((btn) => {
         btn.addEventListener('click', () => {
-            if (!confirmDiscardIfDirty()) return;
+            notifyDraftSavedIfDirty();
             webUi.noteDirty = false;
             webUi.creatingNote = false;
             webUi.selectedNoteId = btn.getAttribute('data-select-note');
@@ -656,13 +655,12 @@ export function bindWeekliesHandlers(onRender) {
 
     bindWikilinkClicks(document.getElementById('web-weekly-preview-box'), onRender);
 
-    const confirmDiscardIfDirty = () => {
-        if (!webUi.weeklyDirty) return true;
-        return window.confirm('当前周记有未保存的修改（草稿已暂存本地），确定切换吗？');
+    const notifyDraftSavedIfDirty = () => {
+        if (webUi.weeklyDirty) showToast('周记草稿已自动暂存本地', 'info');
     };
 
     document.getElementById('web-weekly-new')?.addEventListener('click', () => {
-        if (!confirmDiscardIfDirty()) return;
+        notifyDraftSavedIfDirty();
         webUi.weeklyDirty = false;
         webUi.creatingWeekly = true;
         webUi.weeklyPreview = false;
@@ -671,7 +669,7 @@ export function bindWeekliesHandlers(onRender) {
     });
     document.querySelectorAll('[data-select-weekly]').forEach((btn) => {
         btn.addEventListener('click', () => {
-            if (!confirmDiscardIfDirty()) return;
+            notifyDraftSavedIfDirty();
             webUi.weeklyDirty = false;
             webUi.creatingWeekly = false;
             webUi.selectedWeeklyId = btn.getAttribute('data-select-weekly');

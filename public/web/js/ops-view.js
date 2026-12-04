@@ -282,7 +282,7 @@ export function renderOpsView() {
                         <rect x="30" y="3" width="9" height="33" rx="4" fill="#ffffff"/>
                     </svg>
                 </div>
-                <button type="button" class="web-kpi-foot" data-toggle-sha><span>查看三端 SHA</span><span>→</span></button>
+                <button type="button" class="web-kpi-foot" data-toggle-sha><span>${webUi.shaOpen ? '收起三端 SHA' : '查看三端 SHA'}</span><span>${webUi.shaOpen ? '↑' : '→'}</span></button>
             </div>
 
             <div class="web-kpi-card web-kpi-card--white">
@@ -297,7 +297,7 @@ export function renderOpsView() {
                         <circle cx="59" cy="7" r="3" fill="var(--surface-white)" stroke="currentColor" stroke-width="2"/>
                     </svg>
                 </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>查看定时任务</span><span>→</span></button>
+                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>${webUi.opsSegment === 'workers' ? '收起定时任务' : '查看定时任务'}</span><span>${webUi.opsSegment === 'workers' ? '↑' : '→'}</span></button>
             </div>
 
             <div class="web-kpi-card web-kpi-card--stone">
@@ -312,7 +312,7 @@ export function renderOpsView() {
                         <circle cx="22" cy="22" r="17" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="107" stroke-dashoffset="10" stroke-linecap="round" transform="rotate(-90 22 22)"/>
                     </svg>
                 </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>查看任务流水</span><span>→</span></button>
+                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>${webUi.opsSegment === 'workers' ? '收起任务流水' : '查看任务流水'}</span><span>${webUi.opsSegment === 'workers' ? '↑' : '→'}</span></button>
             </div>
 
             <div class="web-kpi-card web-kpi-card--stone">
@@ -333,7 +333,7 @@ export function renderOpsView() {
                         <rect x="37" y="5" width="4" height="27" rx="2" fill="rgba(20,20,22,0.6)"/>
                     </svg>
                 </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="backup"><span>查看备份与事件</span><span>→</span></button>
+                <button type="button" class="web-kpi-foot" data-jump-seg="backup"><span>${webUi.opsSegment === 'backup' ? '收起备份与事件' : '查看备份与事件'}</span><span>${webUi.opsSegment === 'backup' ? '↑' : '→'}</span></button>
             </div>
         </div>
 
@@ -359,7 +359,7 @@ export function renderOpsView() {
                 </div>
             </div>
             ${attentionHtml}
-            <div class="web-disclosure ${webUi.shaOpen ? 'open' : ''}">
+            <div id="web-sha-disclosure" class="web-disclosure ${webUi.shaOpen ? 'open' : ''}">
                 <div class="web-disclosure-inner">
                     <div class="web-sha-grid">
                         <div class="web-sha-box">Worker 运行态<code>${escapeHtml(s.runtimeSha)}</code></div>
@@ -382,28 +382,40 @@ export function bindOpsViewHandlers(onRender) {
 
     document.querySelectorAll('[data-jump-seg]').forEach((btn) => {
         btn.addEventListener('click', () => {
-            webUi.opsSegment = btn.getAttribute('data-jump-seg') || 'overview';
+            const target = btn.getAttribute('data-jump-seg') || 'overview';
+            webUi.opsSegment = webUi.opsSegment === target ? 'overview' : target;
             onRender('ops');
         });
     });
+
+    const toggleShaInPlace = (forceOpen = null) => {
+        webUi.shaOpen = forceOpen === null ? !webUi.shaOpen : !!forceOpen;
+        const drawer = document.getElementById('web-sha-disclosure');
+        if (drawer) drawer.classList.toggle('open', webUi.shaOpen);
+        document.querySelectorAll('.web-hero-link[data-toggle-sha]').forEach((el) => {
+            el.textContent = webUi.shaOpen ? '收起三端 SHA 详情 ↑' : '展开三端 SHA 详情 →';
+        });
+        document.querySelectorAll('.web-kpi-foot[data-toggle-sha]').forEach((el) => {
+            const spans = el.querySelectorAll('span');
+            if (spans[0]) spans[0].textContent = webUi.shaOpen ? '收起三端 SHA' : '查看三端 SHA';
+            if (spans[1]) spans[1].textContent = webUi.shaOpen ? '↑' : '→';
+        });
+    };
 
     document.querySelectorAll('[data-attention-target]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const target = btn.getAttribute('data-attention-target');
             if (target === 'sha') {
-                webUi.shaOpen = true;
+                toggleShaInPlace();
             } else if (target) {
-                webUi.opsSegment = target;
+                webUi.opsSegment = webUi.opsSegment === target ? 'overview' : target;
+                onRender('ops');
             }
-            onRender('ops');
         });
     });
 
     document.querySelectorAll('[data-toggle-sha]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            webUi.shaOpen = !webUi.shaOpen;
-            onRender('ops');
-        });
+        btn.addEventListener('click', () => toggleShaInPlace());
     });
 
     document.getElementById('web-ops-refresh')?.addEventListener('click', async () => {

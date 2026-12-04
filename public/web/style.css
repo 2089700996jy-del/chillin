@@ -888,8 +888,17 @@ html[data-theme="dark"] .web-top-pill.active {
 .web-feed-body {
     font-size: 14px;
     line-height: 1.6;
-    white-space: pre-wrap;
     word-break: break-word;
+}
+
+.web-feed-body p:first-child,
+.web-markdown-preview p:first-child {
+    margin-top: 0;
+}
+
+.web-feed-body p:last-child,
+.web-markdown-preview p:last-child {
+    margin-bottom: 0;
 }
 
 .web-feed-foot {

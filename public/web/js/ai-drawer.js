@@ -187,6 +187,9 @@ export function bindAiDrawer() {
     drawer.addEventListener('click', (e) => {
         if (e.target === drawer) close();
     });
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && drawer.classList.contains('open')) close();
+    });
 
     form?.addEventListener('submit', (e) => {
         e.preventDefault();
