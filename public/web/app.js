@@ -202,12 +202,20 @@ document.addEventListener('DOMContentLoaded', () => {
         onSyncStatus: ({ message, tone }) => {
             const cleanMsg = (message || '').trim();
             webUi.syncMessage = cleanMsg || '已同步';
-            webUi.syncTone = cleanMsg ? (tone || 'ok') : 'ok';
+            if (!cleanMsg) {
+                webUi.syncTone = 'ok';
+            } else if (tone === 'error') {
+                webUi.syncTone = 'error';
+            } else if (tone === 'warn' || cleanMsg.includes('同步中') || cleanMsg.includes('正在')) {
+                webUi.syncTone = 'warn';
+            } else {
+                webUi.syncTone = 'ok';
+            }
             const badge = document.getElementById('web-sync-badge');
             if (!badge) return;
             const dot = badge.querySelector('.web-live-dot');
             const label = badge.querySelector('span:last-child');
-            if (dot) dot.setAttribute('data-tone', webUi.syncTone === 'error' ? 'error' : (webUi.syncTone === 'warn' ? 'warn' : 'ok'));
+            if (dot) dot.setAttribute('data-tone', webUi.syncTone);
             if (label) label.textContent = webUi.syncMessage;
         },
     });
@@ -240,25 +248,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     checkAuth({ skipInboxRefresh: true });
 
-    const sessionPromise = restoreCookieSession()
-        .catch(() => false)
-        .then(async (ok) => {
-            try {
-                await loadLocalData();
-            } catch (err) {
-                console.warn('[web] loadLocalData failed:', err);
-            }
-            renderCurrentView();
-            const authenticated = checkAuth() || ok;
-            if (authenticated) {
-                updateAuthScreens({ authenticated: true, user: state.authUser });
-                await syncFromApi(false).catch(() => {});
-                await fetchOpsOverview(() => {
-                    if (webUi.currentView === 'ops') renderCurrentView('ops');
-                });
-                startAutoSyncEngine();
-            }
-            return ok;
-        });
+    // 注意：setSessionInitPromise 只能包裹 restoreCookieSession() 本身，
+    // 绝不能包裹 syncFromApi/fetchOpsOverview，否则 apiRequest 等待 sessionInitPromise 会死锁。
+    const sessionPromise = restoreCookieSession().catch(() => false);
     setSessionInitPromise(sessionPromise);
+
+    sessionPromise.then(async (ok) => {
+        try {
+            await loadLocalData();
+        } catch (err) {
+            console.warn('[web] loadLocalData failed:', err);
+        }
+        renderCurrentView();
+        const authenticated = checkAuth() || ok;
+        if (authenticated) {
+            updateAuthScreens({ authenticated: true, user: state.authUser });
+            await syncFromApi(false).catch(() => {});
+            await fetchOpsOverview(() => {
+                if (webUi.currentView === 'ops') renderCurrentView('ops');
+            });
+            startAutoSyncEngine();
+        }
+        return ok;
+    });
 });

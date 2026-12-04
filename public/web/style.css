@@ -1167,6 +1167,7 @@ html[data-theme="dark"] .web-top-pill.active {
 }
 
 .web-settings-section {
+    flex-shrink: 0;
     padding-bottom: 16px;
     border-bottom: 1px dashed var(--border);
 }

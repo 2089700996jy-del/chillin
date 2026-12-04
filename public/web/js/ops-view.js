@@ -258,7 +258,7 @@ export function renderOpsView() {
                 <button type="button" class="web-seg-btn ${webUi.opsSegment === 'workers' ? 'active' : ''}" data-ops-seg="workers">Worker & Cron</button>
                 <button type="button" class="web-seg-btn ${webUi.opsSegment === 'backup' ? 'active' : ''}" data-ops-seg="backup">备份与事件</button>
             </div>
-            <span class="web-date-hint">${escapeHtml(APP_BUILD_LABEL)} · 自动巡检中</span>
+            <span class="web-date-hint">${escapeHtml(APP_BUILD_LABEL)} · ${overview ? '巡检已就绪' : '个人工作台'}</span>
             <div class="web-action-btns">
                 <button type="button" id="web-ops-refresh" class="web-btn-outline web-press">立即核验</button>
                 <button type="button" id="web-ops-backup" class="web-btn-obsidian web-press">导出备份</button>

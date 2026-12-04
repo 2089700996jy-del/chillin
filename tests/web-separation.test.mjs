@@ -80,6 +80,7 @@ test('Web Separation - /web/ shell is isolated from PWA CSS and obeys CSP + Trus
     assert.doesNotMatch(appJs, /\.innerHTML\s*=/, '/web/app.js must use setHtml() instead of raw innerHTML');
     assert.match(appJs, /setHtml\(/, '/web/app.js should render via setHtml()');
     assert.doesNotMatch(appJs, /ok\s*\|\|\s*checkAuth\(\)/, '/web/app.js must never short-circuit checkAuth() after restoreCookieSession');
+    assert.match(appJs, /const sessionPromise = restoreCookieSession\(\)/, '/web/app.js must pass only restoreCookieSession() to setSessionInitPromise to avoid apiRequest deadlock');
 
     const opsViewJs = await fs.readFile(path.join(root, 'public', 'web', 'js', 'ops-view.js'), 'utf8');
     assert.match(opsViewJs, /canAccessOps/, '/web/js/ops-view.js must guard /api/ops/overview for non-admin users to avoid 403');
