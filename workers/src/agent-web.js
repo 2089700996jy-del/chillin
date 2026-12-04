@@ -169,10 +169,11 @@ export function isPrivateOrReservedIp(ip) {
             return isPrivateIpv4Parts(w6 >> 8, w6 & 0xff, w7 >> 8, w7 & 0xff);
         }
 
-        // 5. NAT64 Well-Known Prefix 64:ff9b::/96 (RFC 6052)
+        // 5. NAT64 Well-Known Prefix 64:ff9b::/96 (RFC 6052) 与 Local-Use 64:ff9b:1::/48 (RFC 8215)
         if (w0 === 0x0064 && w1 === 0xff9b && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) {
             return isPrivateIpv4Parts(w6 >> 8, w6 & 0xff, w7 >> 8, w7 & 0xff);
         }
+        if (w0 === 0x0064 && w1 === 0xff9b && w2 === 0x0001) return true;
 
         // 6. 唯一本地地址 ULA fc00::/7 (fc00:: ~ fdff::)
         if ((w0 & 0xfe00) === 0xfc00) return true;
@@ -195,9 +196,12 @@ export function isPrivateOrReservedIp(ip) {
         // 12. 基准测试前缀 2001:2::/48 (RFC 5180)
         if (w0 === 0x2001 && w1 === 0x0002) return true;
 
-        // 13. 6to4 2002::/16 (RFC 3056)
+        // 13. 6to4 2002::/16 (RFC 3056)、Teredo 2001::/32 (RFC 4380) 与 ORCHID 2001:10::/28
         if (w0 === 0x2002) {
             return isPrivateIpv4Parts(w1 >> 8, w1 & 0xff, w2 >> 8, w2 & 0xff);
+        }
+        if (w0 === 0x2001 && (w1 === 0x0000 || (w1 & 0xfff0) === 0x0010 || (w1 & 0xfff0) === 0x0020)) {
+            return true;
         }
 
         return false;
@@ -210,7 +214,7 @@ export function safePublicUrl(raw) {
     try { u = new URL(String(raw || '')); } catch (_) { return ''; }
     if (u.protocol !== 'https:' || u.username || u.password) return '';
     if (u.port && u.port !== '443') return '';
-    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    const host = u.hostname.toLowerCase().replace(/\.+$/, '');
     if (!host) return '';
     if (
         host === 'localhost' ||
@@ -235,13 +239,17 @@ const DOH_PROVIDERS = [
     (h, t) => `https://doh.pub/dns-query?name=${encodeURIComponent(h)}&type=${t}`
 ];
 
-async function dohResolve(host, fetchImpl = fetch) {
+async function dohResolve(host, fetchImpl = fetch, parentSignal = undefined) {
     for (const provider of DOH_PROVIDERS) {
         try {
+            const perReq = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined;
+            const sig = (parentSignal && perReq && typeof AbortSignal.any === 'function')
+                ? AbortSignal.any([parentSignal, perReq])
+                : (parentSignal || perReq);
             const results = await Promise.allSettled(['A', 'AAAA'].map(async (type) => {
                 const res = await fetchImpl(provider(host, type), {
                     headers: { accept: 'application/dns-json' },
-                    signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined
+                    signal: sig
                 });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 return { type, data: await res.json() };
@@ -311,7 +319,7 @@ async function defaultLookup(host, deps = {}) {
 
     if (hasFakeIp || notImplemented || (resolve4Failed && resolve6Failed) || addrs.length === 0) {
         try {
-            const dohAddrs = await dohResolve(host, fetchImpl);
+            const dohAddrs = await dohResolve(host, fetchImpl, deps && deps.signal);
             if (dohAddrs.length > 0) return dohAddrs;
         } catch (_) { /* audit-ignore: intentional-fallback DoH 兜底解析失败，抛出统一错误 */ }
     }
@@ -422,7 +430,7 @@ async function fetchDirect(initialUrl, deps = {}) {
             signal
         });
 
-        if (res.status >= 300 && res.status < 400) {
+        if ([301, 302, 303, 307, 308].includes(res.status)) {
             const location = (res.headers && typeof res.headers.get === 'function')
                 ? res.headers.get('location')
                 : (res.headers && (res.headers.location || res.headers.Location || ''));
@@ -436,6 +444,11 @@ async function fetchDirect(initialUrl, deps = {}) {
         }
 
         if (!res.ok) throw new Error('HTTP ' + res.status);
+        const ctype = (res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-type') : '') || '';
+        const mime = String(ctype).split(';')[0].trim().toLowerCase();
+        if (mime && !mime.startsWith('text/') && !mime.includes('json') && !mime.includes('xml') && !mime.includes('xhtml')) {
+            throw new Error('UNSUPPORTED_CONTENT_TYPE: 仅支持抓取文本或网页内容');
+        }
         return readPageText(res);
     }
     throw new Error('TOO_MANY_REDIRECTS: 超过最大重定向次数');
@@ -532,7 +545,8 @@ export async function runWebTool(env, name, args = {}, deps = {}) {
                         msg.startsWith('REDIRECT_') ||
                         msg.startsWith('DNS_REBINDING_') ||
                         msg.startsWith('BODY_TOO_LARGE') ||
-                        msg.startsWith('TOO_MANY_REDIRECTS')
+                        msg.startsWith('TOO_MANY_REDIRECTS') ||
+                        msg.startsWith('UNSUPPORTED_CONTENT_TYPE')
                     ) {
                         return {
                             ok: false,
@@ -542,7 +556,8 @@ export async function runWebTool(env, name, args = {}, deps = {}) {
                                 message: msg.startsWith('DNS_REBINDING_') ? '域名解析为私有地址，已被安全拦截' :
                                     msg.startsWith('REDIRECT_BLOCKED') ? '重定向目标地址不安全，已被安全拦截' :
                                         msg.startsWith('BODY_TOO_LARGE') ? '页面内容过大，超出处理上限' :
-                                            '抓取安全检查失败：' + msg
+                                            msg.startsWith('UNSUPPORTED_CONTENT_TYPE') ? '仅支持抓取文本或网页内容' :
+                                                '抓取安全检查失败：' + msg
                             },
                             citations: []
                         };

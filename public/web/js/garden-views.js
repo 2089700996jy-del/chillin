@@ -308,6 +308,37 @@ export function bindFeedsHandlers(onRender) {
 
 /* ==================== 知识笔记 Notes ==================== */
 const NOTE_DRAFT_KEY = 'chillin_web_note_draft';
+const inFlightClipIds = new Set();
+
+async function persistAndSyncNote(note, isEdit) {
+    stampLocalUpdate(note);
+    state.notesDatabase = state.notesDatabase || [];
+    if (isEdit) {
+        const idx = state.notesDatabase.findIndex((n) => String(n.id) === String(note.id));
+        if (idx !== -1) state.notesDatabase[idx] = note;
+        else state.notesDatabase.push(note);
+    } else {
+        state.notesDatabase.push(note);
+    }
+    saveNotesDatabase();
+
+    const syncRes = await apiSyncNote(note, isEdit ? 'PUT' : 'POST');
+    const hasConflict = Boolean(syncRes?.conflicts?.some((c) => String(c.id) === String(note.id)));
+    const cloudSynced = Boolean(
+        syncRes
+        && !hasConflict
+        && Array.isArray(syncRes.updated)
+        && syncRes.updated.some((u) => String(u.id) === String(note.id))
+    );
+    if (cloudSynced) {
+        showToast(isEdit ? '笔记已保存并同步' : '已保存并同步云端', 'success');
+    } else if (hasConflict) {
+        showToast('已保存本地，存在云端冲突待处理', 'warn');
+    } else {
+        showToast('已保存本地，云端同步失败（将自动重试）', 'warn');
+    }
+    return cloudSynced;
+}
 
 function readDraft(key) {
     try {
@@ -561,24 +592,12 @@ export function bindNotesHandlers(onRender) {
             date: existing ? existing.date : getChineseDate(),
             annotations: existing?.annotations || [],
         };
-        stampLocalUpdate(nextNote);
-        if (isEdit) {
-            const idx = state.notesDatabase.findIndex((n) => String(n.id) === String(existing.id));
-            if (idx !== -1) state.notesDatabase[idx] = nextNote;
-        } else {
-            state.notesDatabase.push(nextNote);
-        }
+        if (existing?.source_url) nextNote.source_url = existing.source_url;
         webUi.noteDirty = false;
         clearDraft(NOTE_DRAFT_KEY);
         webUi.creatingNote = false;
         webUi.selectedNoteId = String(nextNote.id);
-        saveNotesDatabase();
-        showToast('笔记已保存', 'success');
-        try {
-            await apiSyncNote(nextNote, isEdit ? 'PUT' : 'POST');
-        } catch {
-            showToast('云端同步失败，已暂存本地', 'warn');
-        }
+        await persistAndSyncNote(nextNote, isEdit);
         onRender('notes');
     };
 
@@ -702,7 +721,7 @@ export function renderBookmarksView() {
                         ${sub ? `<span class="web-list-meta">${escapeHtml(sub)}</span>` : ''}
                     </div>
                     <div class="web-action-btns">
-                        ${href ? `<button type="button" class="web-btn-inline-pill web-press" data-clip-bm data-id="${escapeHtml(String(b.id))}">剪藏为笔记</button>` : ''}
+                        ${href ? `<button type="button" class="web-btn-inline-pill web-press" data-clip-bm data-id="${escapeHtml(String(b.id))}" ${inFlightClipIds.has(String(b.id)) ? 'disabled' : ''}>${inFlightClipIds.has(String(b.id)) ? '剪藏中…' : '剪藏为笔记'}</button>` : ''}
                         <button type="button" class="web-btn-inline-danger web-press" data-del-bm data-id="${escapeHtml(String(b.id))}">删除</button>
                     </div>
                 </div>
@@ -824,9 +843,12 @@ export function bindBookmarksHandlers(onRender) {
 
     document.querySelectorAll('[data-clip-bm]').forEach((btn) => {
         btn.addEventListener('click', async () => {
-            const id = btn.getAttribute('data-id');
-            const bm = (state.bookmarksDatabase || []).find((b) => String(b.id) === String(id));
+            const id = String(btn.getAttribute('data-id') || '');
+            if (!id || inFlightClipIds.has(id)) return;
+            const bm = (state.bookmarksDatabase || []).find((b) => String(b.id) === id);
             if (!bm?.url) return;
+
+            inFlightClipIds.add(id);
             btn.disabled = true;
             btn.textContent = '剪藏中…';
             try {
@@ -834,27 +856,31 @@ export function bindBookmarksHandlers(onRender) {
                     method: 'POST',
                     body: JSON.stringify({ url: bm.url, title: bm.title || '' }),
                 });
+                const existing = (state.notesDatabase || []).find(
+                    (n) => n && (n.source_url === bm.url || String(n.content || '').includes(`](${bm.url})`))
+                );
+                const isEdit = !!existing;
                 const note = {
-                    id: Date.now(),
+                    id: isEdit ? existing.id : Date.now(),
                     title: res?.title || bm.title || bm.url,
                     content: res?.content || `> 来源：[${bm.title || bm.url}](${bm.url})`,
-                    date: getChineseDate(),
-                    annotations: [],
+                    date: isEdit ? existing.date : getChineseDate(),
+                    annotations: existing?.annotations || [],
+                    source_url: bm.url,
                 };
-                stampLocalUpdate(note);
-                state.notesDatabase = state.notesDatabase || [];
-                state.notesDatabase.push(note);
-                saveNotesDatabase();
-                apiSyncNote(note, 'POST').catch(() => {});
                 webUi.creatingNote = false;
                 webUi.selectedNoteId = String(note.id);
                 webUi.notePreview = false;
-                showToast('已剪藏并存为笔记', 'success');
+                await persistAndSyncNote(note, isEdit);
                 window.location.hash = '#/notes';
             } catch (err) {
                 showToast(err?.message || '网页剪藏失败', 'error');
-                btn.disabled = false;
-                btn.textContent = '剪藏为笔记';
+            } finally {
+                inFlightClipIds.delete(id);
+                if (btn.isConnected) {
+                    btn.disabled = false;
+                    btn.textContent = '剪藏为笔记';
+                }
             }
         });
     });

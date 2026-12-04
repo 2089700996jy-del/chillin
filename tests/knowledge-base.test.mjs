@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleClipBookmark } from '../workers/src/garden-resources.js';
+import { isPrivateOrReservedIp, runWebTool } from '../workers/src/agent-web.js';
 
 function makeJsonRequest(body) {
     return new Request('https://chillin.example/api/bookmarks/clip', {
@@ -46,4 +47,22 @@ test('Knowledge Base - handleClipBookmark sanitizes title link injection and fal
     assert.doesNotMatch(data.title, /[\[\]()\r\n]/);
     assert.match(data.content, /^> 来源：\[[^\]]+\]\(https:\/\/example\.com\/article\)/);
     assert.match(data.content, /Cloudflare D1 FTS5 知识检索实战正文/);
+});
+
+test('Knowledge Base - agent-web blocks Teredo/NAT64 IPv6, redirect-to-private SSRF, and binary MIME', async () => {
+    assert.equal(isPrivateOrReservedIp('2001:0000:4136:e378:8000:63bf:3fff:fdd2'), true);
+    assert.equal(isPrivateOrReservedIp('64:ff9b:1::1'), true);
+
+    const fakeDns = async () => [{ address: '93.184.216.34', family: 4 }];
+    const redirectRes = await runWebTool({}, 'fetch_url', { url: 'https://example.com/start' }, {
+        lookup: fakeDns,
+        fetchImpl: async () => new Response('', { status: 302, headers: { Location: 'https://127.0.0.1/admin' } }),
+    });
+    assert.equal(redirectRes.ok, false);
+
+    const binRes = await runWebTool({}, 'fetch_url', { url: 'https://example.com/bin' }, {
+        lookup: fakeDns,
+        fetchImpl: async () => new Response('binary', { status: 200, headers: { 'Content-Type': 'application/octet-stream' } }),
+    });
+    assert.equal(binRes.ok, false);
 });
