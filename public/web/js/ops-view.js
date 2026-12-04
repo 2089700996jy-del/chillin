@@ -1,14 +1,16 @@
 /**
- * P0 Ops Workbench view for /web/: Corbel KPI grid, dynamic health gauge,
- * actionable attention list, task-runs, and backup guard.
+ * Personal Workbench & on-demand Ops Inspection view for /web/.
  */
 import { APP_BUILD_LABEL } from '../../js/version.js';
 import { state } from '../../js/state.js';
-import { escapeHtml, showToast } from '../../js/utils.js';
+import { escapeHtml, getEast8Time, showToast } from '../../js/utils.js';
 import {
     apiRequest,
+    apiSyncFeed,
     computeBackupGuardStatus,
     downloadBackupZip,
+    saveFeedsDatabase,
+    stampLocalUpdate,
     syncFromApi,
 } from '../../js/api.js';
 import { webUi } from './ui.js';
@@ -28,14 +30,6 @@ function fmtTime(iso) {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleString('zh-CN', { hour12: false });
-}
-
-function computeGaugeGeometry(scoreNum) {
-    const pct = Math.max(2, Math.min(100, Number(scoreNum) || 0));
-    const theta = Math.PI * (1 - pct / 100);
-    const x = (124 + 96 * Math.cos(theta)).toFixed(1);
-    const y = (118 - 96 * Math.sin(theta)).toFixed(1);
-    return { x, y };
 }
 
 let opsFetchPromise = null;
@@ -69,25 +63,13 @@ export async function fetchOpsOverview(onUpdated) {
 
 function computeOpsSummary(overview) {
     if (!overview) {
-        const isPersonalMode = state.authUser && !canAccessOps(state.authUser);
         return {
-            score: isPersonalMode ? 100 : 0,
-            scoreDisplay: isPersonalMode ? '100' : '—',
-            deltaLabel: isPersonalMode ? '正常' : '加载中',
-            deltaTone: 'ok',
-            consistencyLabel: isPersonalMode ? '已就绪' : '检查中',
-            consistencyTone: 'ok',
-            avgLatencyMs: isPersonalMode ? '正常' : '—',
-            latencyLabel: '边缘直连',
-            latencyTone: 'ok',
-            taskCount: isPersonalMode ? (state.database?.length || 0) : 0,
-            activeAlerts: 0,
+            ready: false,
+            consistencyLabel: '检查中',
+            isConsistent: true,
+            taskCount: 0,
             attentionItems: [],
-            headline: isPersonalMode ? '个人工作台运行正常' : '正在同步运维状态…',
-            summary: isPersonalMode
-                ? `当前版本 ${APP_BUILD_LABEL}，云端数据与本地索引已同步就绪。`
-                : '系统正在自动校验 Worker、Pages 与 D1 数据库运行态。',
-            runtimeSha: isPersonalMode ? APP_BUILD_LABEL : '—',
+            runtimeSha: '—',
             deploySha: '—',
             qaSha: '—',
         };
@@ -103,7 +85,6 @@ function computeOpsSummary(overview) {
     const cRaw = String(c.status || '').toLowerCase();
     const isConsistent = cRaw === 'consistent' || cRaw === 'ok';
     const consistencyLabel = isConsistent ? '一致' : (cRaw === 'warning' || cRaw === 'degraded' ? '需关注' : '异常');
-    const consistencyTone = isConsistent ? 'ok' : (cRaw === 'warning' || cRaw === 'degraded' ? 'warn' : 'err');
 
     const attentionItems = [];
     if (!isConsistent) {
@@ -131,53 +112,54 @@ function computeOpsSummary(overview) {
         });
     }
 
-    let score = 100;
-    if (!isConsistent) score -= 12;
-    score -= Math.min(35, unresolvedEvents.length * 8 + failingTasks.length * 6);
-    score = Math.max(40, score);
-
-    const latencies = tasks.map((t) => Number(t.last_duration_ms || 0)).filter((n) => n > 0);
-    const avgLatencyNum = latencies.length
-        ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
-        : 0;
-    const latencyLabel = avgLatencyNum > 2500 ? '耗时偏高' : (avgLatencyNum > 800 ? '运行正常' : '边缘直连');
-    const latencyTone = avgLatencyNum > 2500 ? 'warn' : 'ok';
-
-    const healthy = attentionItems.length === 0;
     return {
-        score,
-        scoreDisplay: String(score),
-        deltaLabel: healthy ? '健康' : `-${100 - score}`,
-        deltaTone: healthy ? 'ok' : (score >= 80 ? 'warn' : 'err'),
+        ready: true,
         consistencyLabel,
-        consistencyTone,
-        avgLatencyMs: avgLatencyNum ? `${avgLatencyNum} ms` : '正常',
-        latencyLabel,
-        latencyTone,
+        isConsistent,
         taskCount: tasks.length,
-        activeAlerts: unresolvedEvents.length,
         attentionItems,
-        headline: healthy ? '全部系统运行正常' : `发现 ${attentionItems.length} 项待关注状态`,
-        summary: healthy
-            ? 'Worker、Pages 前端与 D1 数据库运行态一致，定时任务与备份巡检均处于正常区间。'
-            : (c.message || '以下异常项需要关注，点击右侧可直接定位查看。'),
         runtimeSha: shortSha(r.gitSha),
         deploySha: shortSha(dep && dep.chillin_sha),
         qaSha: shortSha(qa && qa.chillin_sha),
     };
 }
 
-export function renderOpsView() {
-    const overview = webUi.opsOverview;
-    const s = computeOpsSummary(overview);
-    const gauge = computeGaugeGeometry(s.score);
+function collectRecentItems() {
+    const items = [];
+    const toTs = (item) => {
+        const raw = item.updated_at || item.created_at || item.date;
+        const parsed = raw ? Date.parse(String(raw).replace(' ', 'T')) : NaN;
+        return Number.isFinite(parsed) ? parsed : (Number(item.id) || 0);
+    };
+    const toLabelTime = (item) => {
+        const raw = item.updated_at || item.created_at || item.date || '';
+        return String(raw).slice(0, 16) || '最近';
+    };
+
+    for (const n of state.notesDatabase || []) {
+        items.push({ type: '知识笔记', title: n.title || '无标题笔记', ts: toTs(n), time: toLabelTime(n), view: 'notes', id: n.id });
+    }
+    for (const f of state.feedsDatabase || []) {
+        items.push({ type: '随手记', title: (f.content || '').replace(/\s+/g, ' ').trim().slice(0, 48) || '空白随手记', ts: toTs(f), time: toLabelTime(f), view: 'feeds', id: f.id });
+    }
+    for (const w of state.database || []) {
+        items.push({ type: '周记', title: w.title || `第 ${w.week || ''} 周周记`, ts: toTs(w), time: toLabelTime(w), view: 'weeklies', id: w.id });
+    }
+    for (const b of state.bookmarksDatabase || []) {
+        items.push({ type: '灵感收藏', title: b.title || b.url || '未命名收藏', ts: toTs(b), time: toLabelTime(b), view: 'bookmarks', id: b.id });
+    }
+
+    items.sort((a, b) => b.ts - a.ts);
+    return items.slice(0, 5);
+}
+
+function renderAdminInspector(s, overview, guard) {
     const tasks = (overview && overview.tasks) || [];
     const runs = webUi.opsTaskRuns || [];
     const events = (overview && overview.events) || [];
     const bv = overview && overview.backups && overview.backups.backupVerify;
-    const guard = computeBackupGuardStatus();
 
-    let subSectionHtml = '';
+    let bodyHtml = '';
     if (webUi.opsSegment === 'workers') {
         const taskRows = tasks.length
             ? tasks.map((t) => `
@@ -189,7 +171,7 @@ export function renderOpsView() {
             : '<div class="web-list-row"><span>暂无定时任务记录</span><span class="web-list-meta">—</span></div>';
 
         const runRows = runs.length
-            ? runs.slice(0, 10).map((r) => `
+            ? runs.slice(0, 8).map((r) => `
                 <div class="web-list-row">
                     <span><code>${escapeHtml(r.task_key)}</code> · ${escapeHtml(r.status || 'ok')}</span>
                     <span class="web-list-meta">${escapeHtml(r.summary || `处理 ${r.processed_count || 0}`)} · ${escapeHtml(fmtTime(r.created_at))}</span>
@@ -197,12 +179,10 @@ export function renderOpsView() {
             `).join('')
             : '';
 
-        subSectionHtml = `
-            <div class="web-card-surface">
-                <div class="web-section-head"><span>定时任务状态</span></div>
-                ${taskRows}
-                ${runRows ? `<div class="web-section-head" style="margin-top:14px;"><span>最近执行流水</span></div>${runRows}` : ''}
-            </div>
+        bodyHtml = `
+            <div class="web-section-head"><span>定时任务状态</span></div>
+            ${taskRows}
+            ${runRows ? `<div class="web-section-head" style="margin-top:12px;"><span>最近执行流水</span></div>${runRows}` : ''}
         `;
     } else if (webUi.opsSegment === 'backup') {
         const bvStatus = bv ? `${bv.status || 'unknown'} · ${fmtTime(bv.checked_at || bv.created_at)}` : '暂无服务端校验记录';
@@ -217,148 +197,33 @@ export function renderOpsView() {
                 </div>
             `).join('')
             : '<div class="web-list-row"><span>近期无异常聚合事件</span><span class="web-list-meta">正常</span></div>';
-        subSectionHtml = `
-            <div class="web-card-surface">
-                <div class="web-list-row">
-                    <span><strong>本地全量备份守护</strong></span>
-                    <span class="web-list-meta">${escapeHtml(guardText)}</span>
-                </div>
-                <div class="web-list-row">
-                    <span><strong>服务端备份完整性校验</strong></span>
-                    <span class="web-list-meta">${escapeHtml(bvStatus)}</span>
-                </div>
-                ${evRows}
+
+        bodyHtml = `
+            <div class="web-list-row">
+                <span><strong>本地全量备份守护</strong></span>
+                <span class="web-list-meta">${escapeHtml(guardText)}</span>
             </div>
+            <div class="web-list-row">
+                <span><strong>服务端备份完整性校验</strong></span>
+                <span class="web-list-meta">${escapeHtml(bvStatus)}</span>
+            </div>
+            ${evRows}
         `;
     }
 
-    const attentionHtml = s.attentionItems.length
-        ? `<div class="web-attention-list">${s.attentionItems.slice(0, 6).map((item) => `
-            <div class="web-attention-row">
-                <span>${escapeHtml(item.label)}</span>
-                <button type="button" class="web-attention-cta" data-attention-target="${escapeHtml(item.seg)}">${escapeHtml(item.cta)} →</button>
-            </div>
-        `).join('')}</div>`
-        : '';
-
-    const syncTone = webUi.syncTone === 'error' ? 'error' : (webUi.syncTone === 'warn' ? 'warn' : 'ok');
-
     return `
-        <div class="web-title-row">
-            <h1 class="web-page-title">运维工作台</h1>
-            <button type="button" id="web-sync-badge" class="web-live-badge web-press">
-                <span class="web-live-dot" data-tone="${escapeHtml(syncTone)}"></span>
-                <span>${escapeHtml(webUi.syncMessage || '已同步')}</span>
-            </button>
-        </div>
-
-        <div class="web-controls-row">
-            <div class="web-seg-group" role="tablist" aria-label="运维视图切换">
-                <button type="button" class="web-seg-btn ${webUi.opsSegment === 'overview' ? 'active' : ''}" data-ops-seg="overview">概览</button>
-                <button type="button" class="web-seg-btn ${webUi.opsSegment === 'workers' ? 'active' : ''}" data-ops-seg="workers">Worker & Cron</button>
-                <button type="button" class="web-seg-btn ${webUi.opsSegment === 'backup' ? 'active' : ''}" data-ops-seg="backup">备份与事件</button>
-            </div>
-            <span class="web-date-hint">${escapeHtml(APP_BUILD_LABEL)} · ${overview ? '巡检已就绪' : '个人工作台'}</span>
-            <div class="web-action-btns">
-                <button type="button" id="web-ops-refresh" class="web-btn-outline web-press">立即核验</button>
-                <button type="button" id="web-ops-backup" class="web-btn-obsidian web-press">导出备份</button>
-            </div>
-        </div>
-
-        <div class="web-kpi-grid">
-            <div class="web-kpi-card web-kpi-card--dark">
-                <div class="web-kpi-head"><span>三端版本一致</span><span>SHA</span></div>
-                <div class="web-kpi-mid">
-                    <div>
-                        <div class="web-kpi-val">${escapeHtml(s.consistencyLabel)}</div>
-                        <div class="web-delta-row">
-                            <span class="web-delta-pill ${escapeHtml(s.consistencyTone)}">${escapeHtml(s.runtimeSha)}</span>
-                            <span>运行态</span>
-                        </div>
-                    </div>
-                    <svg width="44" height="38" viewBox="0 0 44 38" aria-hidden="true">
-                        <rect x="2" y="14" width="9" height="22" rx="4" fill="#3a3a40"/>
-                        <rect x="16" y="9" width="9" height="27" rx="4" fill="#6b6b73"/>
-                        <rect x="30" y="3" width="9" height="33" rx="4" fill="#ffffff"/>
-                    </svg>
+        <div class="web-card-surface" style="display:flex;flex-direction:column;gap:12px;">
+            <div class="web-controls-row" style="margin:0;">
+                <div class="web-seg-group" role="tablist" aria-label="运维明细切换">
+                    <button type="button" class="web-seg-btn ${webUi.opsSegment === 'workers' ? 'active' : ''}" data-ops-seg="workers">Worker & Cron</button>
+                    <button type="button" class="web-seg-btn ${webUi.opsSegment === 'backup' ? 'active' : ''}" data-ops-seg="backup">备份与事件</button>
                 </div>
-                <button type="button" class="web-kpi-foot" data-toggle-sha><span>${webUi.shaOpen ? '收起三端 SHA' : '查看三端 SHA'}</span><span>${webUi.shaOpen ? '↑' : '→'}</span></button>
-            </div>
-
-            <div class="web-kpi-card web-kpi-card--white">
-                <div class="web-kpi-head"><span>任务平均耗时</span><span>ms</span></div>
-                <div class="web-kpi-mid">
-                    <div>
-                        <div class="web-kpi-val">${escapeHtml(String(s.avgLatencyMs))}</div>
-                        <div class="web-delta-row"><span class="web-delta-pill ${escapeHtml(s.latencyTone)}">${escapeHtml(s.latencyLabel)}</span></div>
-                    </div>
-                    <svg width="62" height="34" viewBox="0 0 62 34" fill="none" aria-hidden="true">
-                        <path d="M2 26 L16 22 L26 24 L38 13 L49 16 L59 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                        <circle cx="59" cy="7" r="3" fill="var(--surface-white)" stroke="currentColor" stroke-width="2"/>
-                    </svg>
-                </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>${webUi.opsSegment === 'workers' ? '收起定时任务' : '查看定时任务'}</span><span>${webUi.opsSegment === 'workers' ? '↑' : '→'}</span></button>
-            </div>
-
-            <div class="web-kpi-card web-kpi-card--stone">
-                <div class="web-kpi-head"><span>监控任务数</span><span>Cron</span></div>
-                <div class="web-kpi-mid">
-                    <div>
-                        <div class="web-kpi-val">${escapeHtml(String(s.taskCount))}</div>
-                        <div class="web-delta-row"><span class="web-delta-pill ok">心跳巡检</span></div>
-                    </div>
-                    <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
-                        <circle cx="22" cy="22" r="17" fill="none" stroke="rgba(20,20,22,0.12)" stroke-width="4"/>
-                        <circle cx="22" cy="22" r="17" fill="none" stroke="currentColor" stroke-width="4" stroke-dasharray="107" stroke-dashoffset="10" stroke-linecap="round" transform="rotate(-90 22 22)"/>
-                    </svg>
-                </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="workers"><span>${webUi.opsSegment === 'workers' ? '收起任务流水' : '查看任务流水'}</span><span>${webUi.opsSegment === 'workers' ? '↑' : '→'}</span></button>
-            </div>
-
-            <div class="web-kpi-card web-kpi-card--stone">
-                <div class="web-kpi-head"><span>未处理告警</span><span>24h</span></div>
-                <div class="web-kpi-mid">
-                    <div>
-                        <div class="web-kpi-val">${escapeHtml(String(s.activeAlerts))}</div>
-                        <div class="web-delta-row">
-                            <span class="web-delta-pill ${s.activeAlerts ? 'warn' : 'ok'}">${s.activeAlerts ? '待关注' : '静默正常'}</span>
-                        </div>
-                    </div>
-                    <svg width="52" height="34" viewBox="0 0 52 34" aria-hidden="true">
-                        <rect x="2" y="18" width="4" height="14" rx="2" fill="rgba(20,20,22,0.2)"/>
-                        <rect x="9" y="12" width="4" height="20" rx="2" fill="rgba(20,20,22,0.3)"/>
-                        <rect x="16" y="16" width="4" height="16" rx="2" fill="rgba(20,20,22,0.2)"/>
-                        <rect x="23" y="8" width="4" height="24" rx="2" fill="rgba(20,20,22,0.45)"/>
-                        <rect x="30" y="14" width="4" height="18" rx="2" fill="rgba(20,20,22,0.3)"/>
-                        <rect x="37" y="5" width="4" height="27" rx="2" fill="rgba(20,20,22,0.6)"/>
-                    </svg>
-                </div>
-                <button type="button" class="web-kpi-foot" data-jump-seg="backup"><span>${webUi.opsSegment === 'backup' ? '收起备份与事件' : '查看备份与事件'}</span><span>${webUi.opsSegment === 'backup' ? '↑' : '→'}</span></button>
-            </div>
-        </div>
-
-        ${subSectionHtml}
-
-        <div class="web-hero-panel">
-            <div class="web-hero-main">
-                <div class="web-gauge-wrap">
-                    <svg width="248" height="130" viewBox="0 0 248 130" aria-hidden="true">
-                        <path d="M 28 118 A 96 96 0 0 1 220 118" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="13" stroke-linecap="round"/>
-                        <path d="M 28 118 A 96 96 0 0 1 ${gauge.x} ${gauge.y}" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round"/>
-                        <circle cx="${gauge.x}" cy="${gauge.y}" r="7" fill="#131315" stroke="#ffffff" stroke-width="3.5"/>
-                    </svg>
-                    <div class="web-gauge-center">
-                        <div class="web-gauge-score">${escapeHtml(s.scoreDisplay)} <span class="web-delta-pill ${escapeHtml(s.deltaTone)}">${escapeHtml(s.deltaLabel)}</span></div>
-                        <div class="web-gauge-sub">of 100 points</div>
-                    </div>
-                </div>
-                <div class="web-hero-copy">
-                    <h3>${escapeHtml(s.headline)}</h3>
-                    <p>${escapeHtml(s.summary)}</p>
-                    <button type="button" class="web-hero-link" data-toggle-sha>${webUi.shaOpen ? '收起三端 SHA 详情 ↑' : '展开三端 SHA 详情 →'}</button>
+                <div class="web-action-btns">
+                    <button type="button" class="web-btn-outline web-press" data-toggle-sha>三端 SHA: ${escapeHtml(s.consistencyLabel)} ${webUi.shaOpen ? '↑' : '→'}</button>
+                    <button type="button" id="web-ops-refresh" class="web-btn-outline web-press">立即核验</button>
+                    <button type="button" class="web-btn-outline web-press" data-ops-seg="overview">收起</button>
                 </div>
             </div>
-            ${attentionHtml}
             <div id="web-sha-disclosure" class="web-disclosure ${webUi.shaOpen ? 'open' : ''}">
                 <div class="web-disclosure-inner">
                     <div class="web-sha-grid">
@@ -368,54 +233,218 @@ export function renderOpsView() {
                     </div>
                 </div>
             </div>
+            ${bodyHtml}
+        </div>
+    `;
+}
+
+export function renderOpsView() {
+    const isAdmin = canAccessOps(state.authUser);
+    const overview = webUi.opsOverview;
+    const s = computeOpsSummary(overview);
+    const guard = computeBackupGuardStatus();
+
+    const syncTone = webUi.syncTone === 'error' ? 'error' : (webUi.syncTone === 'warn' ? 'warn' : 'ok');
+
+    const feedsCount = state.feedsDatabase?.length || 0;
+    const notesCount = state.notesDatabase?.length || 0;
+    const weekliesCount = state.database?.length || 0;
+    const bookmarksCount = state.bookmarksDatabase?.length || 0;
+
+    let guardBadgeHtml = `<span class="web-delta-pill ok">同步正常</span>`;
+    if (isAdmin) {
+        const hasIssue = s.attentionItems.length > 0;
+        const badgeLabel = !s.ready
+            ? '巡检中 ▾'
+            : (hasIssue ? `${s.attentionItems.length} 项待关注 ▾` : `${s.taskCount} 项巡检正常 ▾`);
+        guardBadgeHtml = `
+            <button type="button" id="web-toggle-ops-drawer" class="web-delta-pill ${hasIssue ? 'warn' : 'ok'} web-press" style="border:none;cursor:pointer;">
+                ${escapeHtml(badgeLabel)}
+            </button>
+        `;
+    }
+
+    const guardDaysText = guard.hasBackup
+        ? `距上次导出 ${guard.daysSince ?? 0} 天`
+        : '尚未导出备份';
+
+    const attentionItems = [...(isAdmin ? s.attentionItems : [])];
+    if (guard.overdue) {
+        attentionItems.unshift({
+            label: `本地全量备份已超过 ${guard.intervalDays} 天未导出`,
+            seg: 'backup-now',
+            cta: '立即导出',
+        });
+    }
+
+    const attentionHtml = attentionItems.length
+        ? `
+            <div class="web-card-surface">
+                <div class="web-section-head">
+                    <span>待处理提醒 (${attentionItems.length})</span>
+                    <span class="web-list-meta">仅在有待办时显示</span>
+                </div>
+                ${attentionItems.slice(0, 6).map((item) => `
+                    <div class="web-list-row">
+                        <span>${escapeHtml(item.label)}</span>
+                        <button type="button" class="web-btn-inline-pill web-press" data-attention-target="${escapeHtml(item.seg)}">${escapeHtml(item.cta)} →</button>
+                    </div>
+                `).join('')}
+            </div>
+        `
+        : '';
+
+    const showInspector = isAdmin && (webUi.opsSegment !== 'overview' || webUi.shaOpen);
+    const inspectorHtml = showInspector ? renderAdminInspector(s, overview, guard) : '';
+
+    const recent = collectRecentItems();
+    const recentHtml = recent.length
+        ? recent.map((item) => `
+            <button type="button" class="web-recent-row web-press" data-jump-view="${escapeHtml(item.view)}" data-item-id="${escapeHtml(String(item.id))}">
+                <div class="web-recent-main">
+                    <span class="web-kbd">${escapeHtml(item.type)}</span>
+                    <span class="web-recent-title">${escapeHtml(item.title)}</span>
+                </div>
+                <span class="web-list-meta">${escapeHtml(item.time)}</span>
+            </button>
+        `).join('')
+        : '<div class="web-list-row"><span>还没有记录，从上方「快速捕捉」写下第一条吧</span><span class="web-list-meta">—</span></div>';
+
+    return `
+        <div class="web-title-row">
+            <h1 class="web-page-title">个人工作台</h1>
+            <div class="web-action-btns">
+                <button type="button" id="web-sync-badge" class="web-live-badge web-press">
+                    <span class="web-live-dot" data-tone="${escapeHtml(syncTone)}"></span>
+                    <span>${escapeHtml(webUi.syncMessage || '已同步')}</span>
+                </button>
+                <button type="button" class="web-btn-outline web-press" data-jump-view="weeklies">写本周周记 →</button>
+            </div>
+        </div>
+
+        <div class="web-wb-grid">
+            <div class="web-wb-card web-wb-card--dark">
+                <svg class="web-capture-orbit" width="126" height="126" viewBox="0 0 126 126" fill="none" aria-hidden="true">
+                    <circle cx="63" cy="63" r="46" stroke="white" stroke-width="1.5"/>
+                    <circle cx="63" cy="63" r="28" stroke="white" stroke-width="1" stroke-dasharray="4 4"/>
+                </svg>
+                <div class="web-kpi-head"><span>快速捕捉</span><span>随手记</span></div>
+                <form id="web-quick-feed-form" class="web-capture-form">
+                    <input id="web-quick-feed-input" class="web-capture-input" type="text" placeholder="记一句此刻的想法，回车保存…" aria-label="快速随手记">
+                    <div class="web-capture-foot">
+                        <span>自动同步至云端</span>
+                        <button type="submit" id="web-quick-feed-submit" class="web-btn-white web-press">保存</button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="web-wb-card web-wb-card--white">
+                <div class="web-kpi-head"><span>我的知识库</span><span>点击直达</span></div>
+                <div class="web-kb-grid">
+                    <button type="button" class="web-kb-tile web-press" data-jump-view="feeds">
+                        <div class="web-kb-num">${escapeHtml(String(feedsCount))}</div>
+                        <div class="web-kb-lbl">随手记</div>
+                    </button>
+                    <button type="button" class="web-kb-tile web-press" data-jump-view="notes">
+                        <div class="web-kb-num">${escapeHtml(String(notesCount))}</div>
+                        <div class="web-kb-lbl">知识笔记</div>
+                    </button>
+                    <button type="button" class="web-kb-tile web-press" data-jump-view="weeklies">
+                        <div class="web-kb-num">${escapeHtml(String(weekliesCount))}</div>
+                        <div class="web-kb-lbl">周记</div>
+                    </button>
+                    <button type="button" class="web-kb-tile web-press" data-jump-view="bookmarks">
+                        <div class="web-kb-num">${escapeHtml(String(bookmarksCount))}</div>
+                        <div class="web-kb-lbl">灵感收藏</div>
+                    </button>
+                </div>
+            </div>
+
+            <div class="web-wb-card web-wb-card--stone">
+                <div class="web-kpi-head">
+                    <span>守护与巡检</span>
+                    ${guardBadgeHtml}
+                </div>
+                <div>
+                    <div class="web-guard-val">${escapeHtml(guardDaysText)}</div>
+                    <div class="web-guard-sub">本地 ZIP 守护${guard.overdue ? '待导出' : '正常'} · ${escapeHtml(APP_BUILD_LABEL)}</div>
+                </div>
+                <div class="web-wb-foot">
+                    <button type="button" id="web-ops-backup" class="web-btn-obsidian web-press">导出备份</button>
+                    <span class="web-list-meta">${isAdmin ? '管理员巡检' : '个人模式'}</span>
+                </div>
+            </div>
+        </div>
+
+        ${inspectorHtml}
+        ${attentionHtml}
+
+        <div class="web-card-surface">
+            <div class="web-section-head">
+                <span>最近更新</span>
+                <span class="web-list-meta">点击直接打开</span>
+            </div>
+            ${recentHtml}
         </div>
     `;
 }
 
 export function bindOpsViewHandlers(onRender) {
+    document.getElementById('web-toggle-ops-drawer')?.addEventListener('click', () => {
+        webUi.opsSegment = webUi.opsSegment === 'overview' ? 'workers' : 'overview';
+        onRender('ops');
+    });
+
     document.querySelectorAll('[data-ops-seg]').forEach((btn) => {
         btn.addEventListener('click', () => {
             webUi.opsSegment = btn.getAttribute('data-ops-seg') || 'overview';
+            if (webUi.opsSegment === 'overview') webUi.shaOpen = false;
             onRender('ops');
-        });
-    });
-
-    document.querySelectorAll('[data-jump-seg]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const target = btn.getAttribute('data-jump-seg') || 'overview';
-            webUi.opsSegment = webUi.opsSegment === target ? 'overview' : target;
-            onRender('ops');
-        });
-    });
-
-    const toggleShaInPlace = (forceOpen = null) => {
-        webUi.shaOpen = forceOpen === null ? !webUi.shaOpen : !!forceOpen;
-        const drawer = document.getElementById('web-sha-disclosure');
-        if (drawer) drawer.classList.toggle('open', webUi.shaOpen);
-        document.querySelectorAll('.web-hero-link[data-toggle-sha]').forEach((el) => {
-            el.textContent = webUi.shaOpen ? '收起三端 SHA 详情 ↑' : '展开三端 SHA 详情 →';
-        });
-        document.querySelectorAll('.web-kpi-foot[data-toggle-sha]').forEach((el) => {
-            const spans = el.querySelectorAll('span');
-            if (spans[0]) spans[0].textContent = webUi.shaOpen ? '收起三端 SHA' : '查看三端 SHA';
-            if (spans[1]) spans[1].textContent = webUi.shaOpen ? '↑' : '→';
-        });
-    };
-
-    document.querySelectorAll('[data-attention-target]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const target = btn.getAttribute('data-attention-target');
-            if (target === 'sha') {
-                toggleShaInPlace();
-            } else if (target) {
-                webUi.opsSegment = webUi.opsSegment === target ? 'overview' : target;
-                onRender('ops');
-            }
         });
     });
 
     document.querySelectorAll('[data-toggle-sha]').forEach((btn) => {
-        btn.addEventListener('click', () => toggleShaInPlace());
+        btn.addEventListener('click', () => {
+            webUi.shaOpen = !webUi.shaOpen;
+            if (webUi.shaOpen && webUi.opsSegment === 'overview') webUi.opsSegment = 'workers';
+            onRender('ops');
+        });
+    });
+
+    const triggerBackup = async (btn) => {
+        if (!btn) return;
+        btn.disabled = true;
+        btn.textContent = '打包中…';
+        try {
+            await downloadBackupZip();
+            btn.textContent = '已下载 ✓';
+            showToast('全量备份 ZIP 已生成并开始下载', 'success');
+            setTimeout(() => { btn.textContent = '导出备份'; }, 1600);
+        } catch {
+            btn.textContent = '导出失败';
+            showToast('备份导出失败，请稍后重试', 'error');
+            setTimeout(() => { btn.textContent = '导出备份'; }, 1600);
+        } finally {
+            btn.disabled = false;
+        }
+    };
+
+    document.getElementById('web-ops-backup')?.addEventListener('click', (e) => triggerBackup(e.currentTarget));
+
+    document.querySelectorAll('[data-attention-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-attention-target');
+            if (target === 'backup-now') {
+                triggerBackup(document.getElementById('web-ops-backup'));
+            } else if (target === 'sha') {
+                webUi.shaOpen = true;
+                if (webUi.opsSegment === 'overview') webUi.opsSegment = 'workers';
+                onRender('ops');
+            } else if (target) {
+                webUi.opsSegment = target;
+                onRender('ops');
+            }
+        });
     });
 
     document.getElementById('web-ops-refresh')?.addEventListener('click', async () => {
@@ -423,26 +452,49 @@ export function bindOpsViewHandlers(onRender) {
         showToast('已完成运维状态核验', 'ok');
     });
 
-    const backupBtn = document.getElementById('web-ops-backup');
-    backupBtn?.addEventListener('click', async () => {
-        backupBtn.disabled = true;
-        backupBtn.textContent = '打包中…';
-        try {
-            await downloadBackupZip();
-            backupBtn.textContent = '已下载 ✓';
-            showToast('全量备份 ZIP 已生成并开始下载', 'success');
-            setTimeout(() => { backupBtn.textContent = '导出备份'; }, 1600);
-        } catch {
-            backupBtn.textContent = '导出失败';
-            showToast('备份导出失败，请稍后重试', 'error');
-            setTimeout(() => { backupBtn.textContent = '导出备份'; }, 1600);
-        } finally {
-            backupBtn.disabled = false;
-        }
-    });
-
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
         fetchOpsOverview(() => onRender('ops'));
+    });
+
+    document.querySelectorAll('[data-jump-view]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const view = btn.getAttribute('data-jump-view');
+            const itemId = btn.getAttribute('data-item-id');
+            if (view === 'notes' && itemId) webUi.selectedNoteId = itemId;
+            if (view === 'weeklies' && itemId) webUi.selectedWeeklyId = itemId;
+            if (view) window.location.hash = `#/${view}`;
+        });
+    });
+
+    const quickForm = document.getElementById('web-quick-feed-form');
+    const quickInput = document.getElementById('web-quick-feed-input');
+    const quickBtn = document.getElementById('web-quick-feed-submit');
+    quickForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const content = quickInput?.value.trim() || '';
+        if (!content) return;
+        if (quickBtn) { quickBtn.disabled = true; quickBtn.textContent = '保存中…'; }
+        const tags = (content.match(/#([\w\u4e00-\u9fa5\-_]+)/g) || []).map((t) => t.slice(1));
+        const newFeed = {
+            id: Date.now(),
+            content,
+            type: /^https?:\/\//i.test(content) ? 'link' : 'text',
+            media_url: null,
+            summary: null,
+            tags,
+            created_at: getEast8Time().slice(0, 16),
+        };
+        stampLocalUpdate(newFeed);
+        state.feedsDatabase = state.feedsDatabase || [];
+        state.feedsDatabase.unshift(newFeed);
+        saveFeedsDatabase();
+        onRender('ops');
+        showToast('随手记已保存', 'success');
+        try {
+            await apiSyncFeed(newFeed, 'POST');
+        } catch {
+            showToast('云端同步失败，已暂存本地', 'warn');
+        }
     });
 }

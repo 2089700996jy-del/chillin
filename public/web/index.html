@@ -8,9 +8,9 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <title>Chillin</title>
-    <script src="/web/js/theme-init.js?v=2.5.299"></script>
-    <link rel="stylesheet" href="/web/style.css?v=2.5.299">
-    <link rel="modulepreload" href="/web/app.js?v=2.5.299">
+    <script src="/web/js/theme-init.js?v=2.5.300"></script>
+    <link rel="stylesheet" href="/web/style.css?v=2.5.300">
+    <link rel="modulepreload" href="/web/app.js?v=2.5.300">
 </head>
 <body>
     <!-- 1. 极简登录页（未鉴权时平滑显现） -->
@@ -18,7 +18,7 @@
         <div class="web-login-card" id="web-login-card">
             <div class="web-brand-mark" aria-hidden="true">C</div>
             <h1 class="web-login-title">欢迎回来</h1>
-            <p class="web-login-sub">验证身份后自动进入个人运维工作台</p>
+            <p class="web-login-sub">验证身份后自动进入个人工作台</p>
             <form id="web-auth-form" class="web-auth-form">
                 <div class="web-field">
                     <label for="web-auth-username">账号</label>
@@ -52,16 +52,16 @@
             <div class="web-top-brand">
                 <span class="web-brand-mark" aria-hidden="true">C</span>
                 <span>Chillin</span>
-                <span class="web-version-chip" data-app-version>v2.5.299</span>
+                <span class="web-version-chip" data-app-version>v2.5.300</span>
             </div>
 
             <nav class="web-top-pills" id="web-nav" aria-label="主导航">
-                <a href="#/ops" class="web-top-pill active" data-view="ops">运维面板</a>
-                <a href="#/agent" class="web-top-pill" data-view="agent">Agent 协同</a>
-                <a href="#/weeklies" class="web-top-pill" data-view="weeklies">周记</a>
-                <a href="#/notes" class="web-top-pill" data-view="notes">知识笔记</a>
+                <a href="#/ops" class="web-top-pill active" data-view="ops">工作台</a>
                 <a href="#/feeds" class="web-top-pill" data-view="feeds">随手记</a>
+                <a href="#/notes" class="web-top-pill" data-view="notes">知识笔记</a>
+                <a href="#/weeklies" class="web-top-pill" data-view="weeklies">周记</a>
                 <a href="#/bookmarks" class="web-top-pill" data-view="bookmarks">灵感收藏</a>
+                <a href="#/agent" class="web-top-pill" data-view="agent">Agent 协同</a>
             </nav>
 
             <button type="button" id="web-user-btn" class="web-avatar-btn web-press" title="点击退出登录" aria-label="用户菜单与退出">
@@ -71,9 +71,6 @@
 
         <div class="web-workspace-body">
             <aside class="web-floating-dock" aria-label="快捷工具">
-                <button type="button" class="web-dock-btn active web-press" data-dock-view="ops" title="运维概览" aria-label="运维概览">
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><path d="M7 16V9m5 7V5m5 11v-4"/></svg>
-                </button>
                 <button type="button" class="web-dock-btn web-press" id="web-dock-sync" title="立即同步与刷新" aria-label="立即同步与刷新">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
                 </button>
@@ -139,6 +136,6 @@
 
     <div id="toast-container" class="web-toast-container" aria-live="polite" aria-atomic="true"></div>
 
-    <script type="module" src="/web/app.js?v=2.5.299"></script>
+    <script type="module" src="/web/app.js?v=2.5.300"></script>
 </body>
 </html>

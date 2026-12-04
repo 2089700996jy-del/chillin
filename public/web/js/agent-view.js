@@ -131,33 +131,18 @@ export function renderAgentView() {
             </button>
         </div>
 
-        <div class="web-kpi-grid web-kpi-grid--3">
-            <div class="web-kpi-card web-kpi-card--dark">
-                <div class="web-kpi-head"><span>进行中目标</span><span>Goals</span></div>
-                <div class="web-kpi-mid">
-                    <div class="web-kpi-val">${escapeHtml(String(activeGoals.length))}</div>
-                    <span class="web-delta-pill ok">共 ${escapeHtml(String(goals.length))} 项</span>
-                </div>
+        <div class="web-claw-bar">
+            <div class="web-claw-bar-info">
+                <span class="web-live-dot" data-tone="${clawBound ? 'ok' : 'warn'}"></span>
+                <strong>微信 ClawBot</strong>
+                <span class="web-list-meta">${clawBound ? '已绑定当前账号' : '未绑定'}</span>
             </div>
-            <div class="web-kpi-card web-kpi-card--white">
-                <div class="web-kpi-head"><span>待审批写入</span><span>Inbox</span></div>
-                <div class="web-kpi-mid">
-                    <div class="web-kpi-val">${escapeHtml(String(approvals.length))}</div>
-                    <span class="web-delta-pill ${approvals.length ? 'warn' : 'ok'}">${approvals.length ? '待确认' : '已清空'}</span>
-                </div>
-            </div>
-            <div class="web-kpi-card web-kpi-card--stone">
-                <div class="web-kpi-head">
-                    <span>微信 ClawBot</span>
-                    <button type="button" id="web-outreach-toggle" class="web-btn-inline-pill web-press">主动关怀: ${outreachEnabled ? '开' : '关'}</button>
-                </div>
-                <div class="web-kpi-mid">
-                    <div class="web-kpi-val">${clawBound ? '已绑定' : '未绑定'}</div>
-                    ${clawBound
-                        ? '<button type="button" id="web-claw-unbind" class="web-btn-inline-danger web-press">解绑</button>'
-                        : '<button type="button" id="web-claw-bind" class="web-btn-obsidian web-press">扫码绑定</button>'
-                    }
-                </div>
+            <div class="web-action-btns">
+                <button type="button" id="web-outreach-toggle" class="web-btn-inline-pill web-press">主动关怀: ${outreachEnabled ? '开' : '关'}</button>
+                ${clawBound
+                    ? '<button type="button" id="web-claw-unbind" class="web-btn-inline-danger web-press">解绑</button>'
+                    : '<button type="button" id="web-claw-bind" class="web-btn-obsidian web-press">扫码绑定</button>'
+                }
             </div>
         </div>
 
@@ -169,12 +154,15 @@ export function renderAgentView() {
         </form>
 
         <div class="web-card-surface">
-            <div class="web-section-head"><span>待审批队列</span></div>
+            <div class="web-section-head"><span>待审批队列 (${escapeHtml(String(approvals.length))})</span></div>
             ${approvalRows}
         </div>
 
         <div class="web-card-surface">
-            <div class="web-section-head"><span>协同目标列表（点击目标展开子任务）</span></div>
+            <div class="web-section-head">
+                <span>协同目标列表 (${escapeHtml(String(goals.length))})</span>
+                <span class="web-list-meta">进行中 ${escapeHtml(String(activeGoals.length))} · 点击目标展开子任务</span>
+            </div>
             ${goalRows}
         </div>
     `;
