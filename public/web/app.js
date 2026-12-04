@@ -18,7 +18,7 @@ import {
 } from '../js/api.js';
 import { initWebRouter } from './js/router.js';
 import { webUi } from './js/ui.js';
-import { canAccessOps, fetchOpsOverview, renderOpsView, bindOpsViewHandlers } from './js/ops-view.js';
+import { canAccessOps, fetchOpsOverview, maybeAutoRefreshOps, renderOpsView, bindOpsViewHandlers } from './js/ops-view.js';
 import { bindCommandPalette } from './js/cmd-palette.js';
 import {
     renderFeedsView,
@@ -45,6 +45,11 @@ function renderCurrentView(view = webUi.currentView) {
     });
 
     if (view === 'ops') {
+        if (webUi.opsOverview && canAccessOps(state.authUser)) {
+            maybeAutoRefreshOps(() => {
+                if (webUi.currentView === 'ops') renderCurrentView('ops');
+            });
+        }
         setHtml(root, renderOpsView());
         bindOpsViewHandlers(renderCurrentView);
         return;
@@ -274,5 +279,13 @@ document.addEventListener('DOMContentLoaded', () => {
             startAutoSyncEngine();
         }
         return ok;
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && webUi.currentView === 'ops') {
+            maybeAutoRefreshOps(() => {
+                if (webUi.currentView === 'ops') renderCurrentView('ops');
+            });
+        }
     });
 });

@@ -1,12 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T06:57:40.901Z · 提交数：619
+> 生成时间：2026-12-04T07:05:23.509Z · 提交数：620
 
 ## 2026-12-04
 
 ### ✨ 新功能
 
+- show QA and deploy status details in SHA panel
 - add 14-day rhythm and memory walk to workbench
 - redesign web workbench layout and simplify agent view
 - **web**: bridge P2 weeklies/AI echo and P3 security/backup drawers

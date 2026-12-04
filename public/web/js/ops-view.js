@@ -33,8 +33,27 @@ function fmtTime(iso) {
 }
 
 let opsFetchPromise = null;
+let lastOpsFetchAt = 0;
+let opsPollTimer = null;
+let opsPollAttempts = 0;
+
+function clearOpsPoll() {
+    if (opsPollTimer) {
+        clearTimeout(opsPollTimer);
+        opsPollTimer = null;
+    }
+}
+
+export function maybeAutoRefreshOps(onUpdated) {
+    if (!canAccessOps(state.authUser)) return;
+    if (!state.authToken && !state.cookieSession) return;
+    if (Date.now() - lastOpsFetchAt < 20000) return;
+    fetchOpsOverview(onUpdated);
+}
+
 export async function fetchOpsOverview(onUpdated) {
     if (!canAccessOps(state.authUser)) {
+        clearOpsPoll();
         webUi.opsOverview = null;
         webUi.opsTaskRuns = null;
         webUi.opsError = null;
@@ -42,15 +61,31 @@ export async function fetchOpsOverview(onUpdated) {
         return;
     }
     if (opsFetchPromise) return opsFetchPromise;
+    clearOpsPoll();
     opsFetchPromise = (async () => {
         try {
             const [overview, runsResp] = await Promise.all([
                 apiRequest('/api/ops/overview'),
                 apiRequest('/api/ops/task-runs?includeHeartbeat=0&limit=20').catch(() => null),
             ]);
+            lastOpsFetchAt = Date.now();
             webUi.opsOverview = overview;
             webUi.opsTaskRuns = (runsResp && Array.isArray(runsResp.runs)) ? runsResp.runs : [];
             webUi.opsError = null;
+
+            const qa = overview && overview.qa && (overview.qa.latestRun || overview.qa.latest);
+            const cStatus = String(overview?.consistency?.status || '').toLowerCase();
+            const isPending = (qa && qa.status && qa.status !== 'completed') || (cStatus === 'warning' && (!qa || qa.status !== 'completed'));
+            if (isPending && opsPollAttempts < 15) {
+                opsPollAttempts += 1;
+                opsPollTimer = setTimeout(() => {
+                    if (webUi.currentView === 'ops' && document.visibilityState !== 'hidden') {
+                        fetchOpsOverview(onUpdated);
+                    }
+                }, 20000);
+            } else {
+                opsPollAttempts = 0;
+            }
         } catch (err) {
             webUi.opsError = err?.message || '获取运维状态失败';
         } finally {
