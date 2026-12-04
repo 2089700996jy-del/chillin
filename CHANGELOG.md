@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T06:34:38.023Z · 提交数：618
+> 生成时间：2026-12-04T06:57:40.901Z · 提交数：619
 
 ## 2026-12-04
 
@@ -14,6 +14,7 @@
 
 ### 🐛 缺陷修复
 
+- stop flagging low-frequency cron heartbeatStale as ops failure
 - hide noisy ops alerts from workbench home
 - **sw**: bypass /web/ in PWA service worker and update stale SW
 - **web**: resolve sessionInitPromise deadlock and settings flex overlap

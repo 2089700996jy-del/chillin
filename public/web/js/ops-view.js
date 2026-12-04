@@ -72,6 +72,10 @@ function computeOpsSummary(overview) {
             runtimeSha: '—',
             deploySha: '—',
             qaSha: '—',
+            consistencyMessage: '',
+            qaDetail: '',
+            qaRunUrl: '',
+            deployDetail: '',
         };
     }
 
@@ -115,6 +119,16 @@ function computeOpsSummary(overview) {
         });
     }
 
+    const qaConclusion = qa ? (qa.conclusion || qa.status || '') : '';
+    const qaCounts = qa && (qa.passed_count != null || qa.failed_count != null)
+        ? `通过 ${qa.passed_count ?? 0} / 失败 ${qa.failed_count ?? 0}`
+        : '';
+    const qaDetail = qa
+        ? [qaConclusion, qaCounts, qa.summary].filter(Boolean).join(' · ')
+        : '';
+    const qaRunUrl = qa && /^https:\/\//i.test(String(qa.run_url || '')) ? String(qa.run_url) : '';
+    const deployDetail = dep ? (dep.conclusion || '') : '';
+
     return {
         ready: true,
         consistencyLabel,
@@ -124,6 +138,10 @@ function computeOpsSummary(overview) {
         runtimeSha: shortSha(r.gitSha),
         deploySha: shortSha(dep && dep.chillin_sha),
         qaSha: shortSha(qa && qa.chillin_sha),
+        consistencyMessage: c.message || '',
+        qaDetail,
+        qaRunUrl,
+        deployDetail,
     };
 }
 
@@ -324,9 +342,15 @@ function renderAdminInspector(s, overview, guard) {
                 <div class="web-disclosure-inner">
                     <div class="web-sha-grid">
                         <div class="web-sha-box">Worker 运行态<code>${escapeHtml(s.runtimeSha)}</code></div>
-                        <div class="web-sha-box">Worker 部署记录<code>${escapeHtml(s.deploySha)}</code></div>
+                        <div class="web-sha-box">Worker 部署记录${s.deployDetail ? ` (${escapeHtml(s.deployDetail)})` : ''}<code>${escapeHtml(s.deploySha)}</code></div>
                         <div class="web-sha-box">跨仓 QA 测试<code>${escapeHtml(s.qaSha)}</code></div>
                     </div>
+                    ${(s.consistencyMessage || s.qaDetail) ? `
+                        <div class="web-list-row" style="margin-top:8px;">
+                            <span class="web-list-meta">${escapeHtml(s.consistencyMessage)}${s.qaDetail ? ` · QA: ${escapeHtml(s.qaDetail)}` : ''}</span>
+                            ${s.qaRunUrl ? `<a class="web-btn-inline-pill" href="${escapeHtml(s.qaRunUrl)}" target="_blank" rel="noopener noreferrer">查看 QA 报告 ↗</a>` : ''}
+                        </div>
+                    ` : ''}
                 </div>
             </div>
             ${bodyHtml}
