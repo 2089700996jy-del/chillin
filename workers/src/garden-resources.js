@@ -17,6 +17,8 @@ import {
     isOwnedRecord,
     isSoftDeletedRecord
 } from './garden-shared.js';
+import { runWebTool } from './agent-web.js';
+import { callCustomLlm } from './llm.js';
 
 /**
  * 统一软删除归属校验：禁止跨账号返回 200 伪成功，不存在返回 404，跨账号返回 403。
@@ -449,4 +451,47 @@ export async function handleGardenResourceApi(path, method, request, url, db, us
     }
 
     return null;
+}
+
+/**
+ * 网页剪藏：安全抓取公开 https 网页正文并用 LLM 提炼为 Markdown 笔记草稿（不直接写库，交由前端入库同步）。
+ */
+export async function handleClipBookmark(request, env, deps = {}) {
+    const parsed = await readJsonCapped(request, 8192);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
+    const body = parsed.value;
+    if (!body || typeof body !== 'object') return jsonResponse({ error: '无效的请求体' }, 400);
+    const rawUrl = String(body.url || '').trim();
+    const safeTitle = String(body.title || '').replace(/[\r\n\[\]()]/g, ' ').trim().slice(0, 120);
+    if (!rawUrl) return jsonResponse({ error: '缺少网页链接' }, 400);
+
+    const fetched = await runWebTool(env, 'fetch_url', { url: rawUrl }, deps);
+    if (!fetched || !fetched.ok) {
+        return jsonResponse({ error: fetched?.error?.message || '网页抓取失败' }, 400);
+    }
+
+    const finalUrl = String(fetched.data?.url || rawUrl);
+    const displayTitle = safeTitle || finalUrl;
+    const clippedRaw = String(fetched.data?.content || '').trim();
+    const cleanExcerpt = clippedRaw
+        .replace(/^\[网页外部内容[\s\S]*?\n/, '')
+        .replace(/\[\/网页外部内容\]\s*$/, '')
+        .trim();
+
+    let noteBody = `> 来源：[${displayTitle}](${finalUrl})\n\n${cleanExcerpt.slice(0, 2200)}`;
+    try {
+        const sysPrompt = '你是个人知识库整理助手。请根据提供的网页正文内容，提炼成结构清晰的中文 Markdown 笔记（包含：1. 一句话核心结论；2. 3~5 条关键要点；3. 可选延伸思考/标签建议）。只输出 Markdown 正文，不要客套。';
+        const userPrompt = `标题：${displayTitle}\n链接：${finalUrl}\n\n网页正文：\n${cleanExcerpt.slice(0, 3600)}`;
+        const summary = await callCustomLlm(env, sysPrompt, userPrompt);
+        if (summary && String(summary).trim()) {
+            noteBody = `> 来源：[${displayTitle}](${finalUrl})\n\n${String(summary).trim()}`;
+        }
+    } catch { /* LLM 未配置或失败时保留干净原文摘要兜底 */ }
+
+    return jsonResponse({
+        ok: true,
+        title: displayTitle,
+        url: finalUrl,
+        content: noteBody,
+    });
 }

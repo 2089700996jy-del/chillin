@@ -6,6 +6,7 @@ import { state } from '../../js/state.js';
 import { escapeHtml, getChineseDate, getEast8Time, markdownToHtml, showToast } from '../../js/utils.js';
 import {
     addDeletedId,
+    apiRequest,
     apiSyncBookmark,
     apiSyncFeed,
     apiSyncNote,
@@ -201,6 +202,9 @@ export function bindFeedsHandlers(onRender) {
             })
             : allFeeds).slice(0, 15);
         if (!matched.length) return;
+        if (webUi.noteDirty && typeof window !== 'undefined' && !window.confirm('当前笔记有未保存草稿，确定要覆盖并生成新草稿吗？')) {
+            return;
+        }
 
         btn.disabled = true;
         btn.textContent = '整理中…';
@@ -697,7 +701,10 @@ export function renderBookmarksView() {
                             : `<span>${escapeHtml(b.title || b.url || '未命名收藏')}</span>`}
                         ${sub ? `<span class="web-list-meta">${escapeHtml(sub)}</span>` : ''}
                     </div>
-                    <button type="button" class="web-btn-inline-danger web-press" data-del-bm data-id="${escapeHtml(String(b.id))}">删除</button>
+                    <div class="web-action-btns">
+                        ${href ? `<button type="button" class="web-btn-inline-pill web-press" data-clip-bm data-id="${escapeHtml(String(b.id))}">剪藏为笔记</button>` : ''}
+                        <button type="button" class="web-btn-inline-danger web-press" data-del-bm data-id="${escapeHtml(String(b.id))}">删除</button>
+                    </div>
                 </div>
             `;
         }).join('')
@@ -811,6 +818,43 @@ export function bindBookmarksHandlers(onRender) {
                 showToast('已复制提示词内容', 'success');
             } catch {
                 showToast('复制失败，请手动选中复制', 'warn');
+            }
+        });
+    });
+
+    document.querySelectorAll('[data-clip-bm]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-id');
+            const bm = (state.bookmarksDatabase || []).find((b) => String(b.id) === String(id));
+            if (!bm?.url) return;
+            btn.disabled = true;
+            btn.textContent = '剪藏中…';
+            try {
+                const res = await apiRequest('/api/bookmarks/clip', {
+                    method: 'POST',
+                    body: JSON.stringify({ url: bm.url, title: bm.title || '' }),
+                });
+                const note = {
+                    id: Date.now(),
+                    title: res?.title || bm.title || bm.url,
+                    content: res?.content || `> 来源：[${bm.title || bm.url}](${bm.url})`,
+                    date: getChineseDate(),
+                    annotations: [],
+                };
+                stampLocalUpdate(note);
+                state.notesDatabase = state.notesDatabase || [];
+                state.notesDatabase.push(note);
+                saveNotesDatabase();
+                apiSyncNote(note, 'POST').catch(() => {});
+                webUi.creatingNote = false;
+                webUi.selectedNoteId = String(note.id);
+                webUi.notePreview = false;
+                showToast('已剪藏并存为笔记', 'success');
+                window.location.hash = '#/notes';
+            } catch (err) {
+                showToast(err?.message || '网页剪藏失败', 'error');
+                btn.disabled = false;
+                btn.textContent = '剪藏为笔记';
             }
         });
     });

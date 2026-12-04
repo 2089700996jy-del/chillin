@@ -38,7 +38,8 @@ import {
 } from './src/garden-books.js';
 
 import {
-    handleGardenResourceApi
+    handleGardenResourceApi,
+    handleClipBookmark
 } from './src/garden-resources.js';
 
 import {
@@ -67,7 +68,7 @@ import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck } from './src/o
 import { recordOpsEvent } from './src/ops-tasks.js';
 
 /** Keep in sync with js/version.js — used by PWA update probe (bypasses Pages CDN). */
-const APP_VERSION = '2.5.312';
+const APP_VERSION = '2.5.313';
 
 /** 网关兜底上限：比最大的合法请求（书籍上传 20MB）再宽一点，超了直接 413 */
 const MAX_REQUEST_BYTES = 21 * 1024 * 1024;
@@ -148,6 +149,7 @@ async function router(path, method, request, env, ctx) {
     // ── 花园资产 CRUD 统一路由（周记、笔记、收藏、提示词、随手记、阅读进度下沉至模块处理） ──
     const gardenRes = await handleGardenResourceApi(path, method, request, url, db, userId);
     if (gardenRes) return gardenRes;
+    if (path === '/api/bookmarks/clip' && method === 'POST') return handleClipBookmark(request, env);
 
     // ── 阅读器书库云同步 (Reader Books) ── 正文存 R2，D1 只存书目
     if (path === '/api/reader/books' && method === 'GET') return handleListReaderBooks(db, userId, url);

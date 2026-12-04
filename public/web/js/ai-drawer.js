@@ -14,25 +14,42 @@ import {
 } from '../../js/api.js';
 import { webUi } from './ui.js';
 
+function isMatchableTitle(title) {
+    if (!title || title.length < 2) return false;
+    // 纯 ASCII 短词（如 "a"、"go"、"AI"）要求至少 3 个字符，避免大面积误匹配
+    if (/^[\x00-\x7F]+$/.test(title) && title.length < 3) return false;
+    return true;
+}
+
 function findRelatedSources(text) {
     const hay = String(text || '').toLowerCase();
     if (!hay) return [];
     const sources = [];
     for (const n of state.notesDatabase || []) {
         const title = String(n.title || '').trim();
-        if (title && hay.includes(title.toLowerCase())) {
+        if (isMatchableTitle(title) && hay.includes(title.toLowerCase())) {
             sources.push({ type: 'note', id: n.id, label: `笔记 · ${title}` });
             if (sources.length >= 4) return sources;
         }
     }
     for (const w of state.database || []) {
         const title = String(w.title || '').trim();
-        if (title && hay.includes(title.toLowerCase())) {
+        if (isMatchableTitle(title) && hay.includes(title.toLowerCase())) {
             sources.push({ type: 'weekly', id: w.id, label: `周记 · ${title}` });
             if (sources.length >= 4) return sources;
         }
     }
     return sources;
+}
+
+function navigateFromAi(targetView) {
+    document.getElementById('web-ai-close')?.click();
+    const targetHash = `#/${targetView}`;
+    if (window.location.hash === targetHash) {
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+    } else {
+        window.location.hash = targetHash;
+    }
 }
 
 function renderMessages(listEl) {
@@ -92,7 +109,7 @@ function renderMessages(listEl) {
             if (hit) {
                 webUi.creatingNote = false;
                 webUi.selectedNoteId = String(hit.id);
-                window.location.hash = '#/notes';
+                navigateFromAi('notes');
             } else {
                 showToast(`未找到笔记「${target}」`, 'info');
             }
@@ -106,11 +123,11 @@ function renderMessages(listEl) {
             if (type === 'note' && id) {
                 webUi.creatingNote = false;
                 webUi.selectedNoteId = id;
-                window.location.hash = '#/notes';
+                navigateFromAi('notes');
             } else if (type === 'weekly' && id) {
                 webUi.creatingWeekly = false;
                 webUi.selectedWeeklyId = id;
-                window.location.hash = '#/weeklies';
+                navigateFromAi('weeklies');
             }
         });
     });
