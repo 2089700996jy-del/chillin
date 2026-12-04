@@ -20,6 +20,8 @@ export const webUi = {
     weeklyQuery: '',
     feedQuery: '',
     bookmarkQuery: '',
+    bookmarkTab: 'links',
+    promptQuery: '',
     recentFilter: 'all',
     memorySeed: 0,
     agentGoals: null,

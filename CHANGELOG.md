@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T07:41:14.594Z · 提交数：624
+> 生成时间：2026-12-04T07:55:54.270Z · 提交数：625
 
 ## 2026-12-04
 
@@ -16,6 +16,7 @@
 
 ### 🐛 缺陷修复
 
+- vertically center action-btns row in feeds compose bar
 - ignore long-poll nearTimeout and align web UI grid
 - locate ops attention directly, dedupe feed tags, and search tags in feeds
 - stop flagging low-frequency cron heartbeatStale as ops failure
