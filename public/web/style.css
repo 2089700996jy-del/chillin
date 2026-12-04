@@ -478,6 +478,7 @@ html[data-theme="dark"] .web-top-pill.active {
 
 .web-action-btns {
     display: flex;
+    align-items: center;
     gap: 10px;
 }
 

@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T07:31:37.644Z · 提交数：623
+> 生成时间：2026-12-04T07:41:14.594Z · 提交数：624
 
 ## 2026-12-04
 
@@ -27,6 +27,7 @@
 
 ### 🔧 杂务
 
+- restore previous web UI layout styling
 - simplify web labels and clean browser tab title
 
 ## 2026-12-03
