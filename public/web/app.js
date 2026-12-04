@@ -27,8 +27,12 @@ import {
     bindNotesHandlers,
     renderBookmarksView,
     bindBookmarksHandlers,
+    renderWeekliesView,
+    bindWeekliesHandlers,
 } from './js/garden-views.js';
 import { fetchAgentData, renderAgentView, bindAgentHandlers } from './js/agent-view.js';
+import { bindAiDrawer } from './js/ai-drawer.js';
+import { bindSettingsDrawer } from './js/settings-drawer.js';
 
 initAppTheme();
 
@@ -54,6 +58,11 @@ function renderCurrentView(view = webUi.currentView) {
     if (view === 'bookmarks') {
         setHtml(root, renderBookmarksView());
         bindBookmarksHandlers(renderCurrentView);
+        return;
+    }
+    if (view === 'weeklies') {
+        setHtml(root, renderWeekliesView());
+        bindWeekliesHandlers(renderCurrentView);
         return;
     }
     if (view === 'agent') {
@@ -200,6 +209,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     bindWebAuthForm();
     bindSafeLogout();
+    bindAiDrawer();
+    bindSettingsDrawer();
     bindCommandPalette({
         onRefreshOps: () => fetchOpsOverview(() => renderCurrentView('ops')),
         onRender: renderCurrentView,

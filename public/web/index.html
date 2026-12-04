@@ -8,9 +8,9 @@
     <link rel="icon" href="/favicon.ico" sizes="any">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <title>Chillin</title>
-    <script src="/web/js/theme-init.js?v=2.5.294"></script>
-    <link rel="stylesheet" href="/web/style.css?v=2.5.294">
-    <link rel="modulepreload" href="/web/app.js?v=2.5.294">
+    <script src="/web/js/theme-init.js?v=2.5.295"></script>
+    <link rel="stylesheet" href="/web/style.css?v=2.5.295">
+    <link rel="modulepreload" href="/web/app.js?v=2.5.295">
 </head>
 <body>
     <!-- 1. 极简登录页（未鉴权时平滑显现） -->
@@ -52,12 +52,13 @@
             <div class="web-top-brand">
                 <span class="web-brand-mark" aria-hidden="true">C</span>
                 <span>Chillin</span>
-                <span class="web-version-chip" data-app-version>v2.5.294</span>
+                <span class="web-version-chip" data-app-version>v2.5.295</span>
             </div>
 
             <nav class="web-top-pills" id="web-nav" aria-label="主导航">
                 <a href="#/ops" class="web-top-pill active" data-view="ops">运维面板</a>
                 <a href="#/agent" class="web-top-pill" data-view="agent">Agent 协同</a>
+                <a href="#/weeklies" class="web-top-pill" data-view="weeklies">周记</a>
                 <a href="#/notes" class="web-top-pill" data-view="notes">知识笔记</a>
                 <a href="#/feeds" class="web-top-pill" data-view="feeds">随手记</a>
                 <a href="#/bookmarks" class="web-top-pill" data-view="bookmarks">灵感收藏</a>
@@ -78,6 +79,12 @@
                 </button>
                 <button type="button" class="web-dock-btn web-press" id="web-dock-cmd" title="快速跳转 (⌘K)" aria-label="快速跳转">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                </button>
+                <button type="button" class="web-dock-btn web-press" id="web-dock-ai" title="AI 记忆回响" aria-label="AI 记忆回响">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><circle cx="12" cy="12" r="4"/></svg>
+                </button>
+                <button type="button" class="web-dock-btn web-press" id="web-dock-settings" title="账号安全与备份设置" aria-label="账号安全与备份设置">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
                 </button>
                 <button type="button" class="web-dock-btn web-press" id="web-theme-toggle" title="切换浅色/深色外观" aria-label="切换浅色或深色外观">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -104,6 +111,32 @@
         </div>
     </div>
 
-    <script type="module" src="/web/app.js?v=2.5.294"></script>
+    <!-- 4. AI 记忆回响右侧抽屉 -->
+    <div id="web-ai-drawer" class="web-drawer-backdrop" aria-hidden="true">
+        <aside class="web-drawer" role="dialog" aria-modal="true" aria-label="AI 记忆回响">
+            <div class="web-drawer-head">
+                <h2 class="web-drawer-title">AI 记忆回响</h2>
+                <button type="button" id="web-ai-close" class="web-btn-outline web-press">关闭</button>
+            </div>
+            <div id="web-ai-messages" class="web-drawer-body web-ai-messages"></div>
+            <form id="web-ai-form" class="web-ai-form">
+                <input id="web-ai-input" class="web-input-sm" type="text" placeholder="向你的记忆库提问…" aria-label="AI 提问">
+                <button type="submit" id="web-ai-submit" class="web-btn-obsidian web-press">发送</button>
+            </form>
+        </aside>
+    </div>
+
+    <!-- 5. 账号安全与备份设置抽屉 -->
+    <div id="web-settings-drawer" class="web-drawer-backdrop" aria-hidden="true">
+        <aside class="web-drawer" role="dialog" aria-modal="true" aria-label="账号安全与备份设置">
+            <div class="web-drawer-head">
+                <h2 class="web-drawer-title">账号安全与备份</h2>
+                <button type="button" id="web-settings-close" class="web-btn-outline web-press">关闭</button>
+            </div>
+            <div id="web-settings-body" class="web-drawer-body"></div>
+        </aside>
+    </div>
+
+    <script type="module" src="/web/app.js?v=2.5.295"></script>
 </body>
 </html>

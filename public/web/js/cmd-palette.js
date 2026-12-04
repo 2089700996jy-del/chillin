@@ -10,9 +10,10 @@ import { webUi } from './ui.js';
 const STATIC_COMMANDS = [
     { id: 'view:ops', label: '前往 · 运维工作台', kbd: '1' },
     { id: 'view:agent', label: '前往 · Agent 协同', kbd: '2' },
-    { id: 'view:notes', label: '前往 · 知识笔记', kbd: '3' },
-    { id: 'view:feeds', label: '前往 · 随手记', kbd: '4' },
-    { id: 'view:bookmarks', label: '前往 · 灵感收藏', kbd: '5' },
+    { id: 'view:weeklies', label: '前往 · 周记', kbd: '3' },
+    { id: 'view:notes', label: '前往 · 知识笔记', kbd: '4' },
+    { id: 'view:feeds', label: '前往 · 随手记', kbd: '5' },
+    { id: 'view:bookmarks', label: '前往 · 灵感收藏', kbd: '6' },
     { id: 'sync', label: '立即同步云端与运维数据', kbd: 'S' },
     { id: 'backup', label: '导出全量备份 (ZIP)', kbd: 'B' },
     { id: 'theme', label: '切换浅色 / 深色外观', kbd: 'T' },
@@ -45,6 +46,14 @@ function searchGardenItems(query) {
             if (hits.length >= 14) break;
         }
     }
+    for (const w of state.database || []) {
+        const title = w.title || '未命名周记';
+        const content = w.content || w.summary || '';
+        if (title.toLowerCase().includes(q) || content.toLowerCase().includes(q)) {
+            hits.push({ id: `weekly:${w.id}`, label: `周记 · ${title}`, kbd: '周记' });
+            if (hits.length >= 16) break;
+        }
+    }
     return hits;
 }
 
@@ -61,6 +70,10 @@ export function bindCommandPalette({ onRefreshOps, onRender }) {
             webUi.selectedNoteId = cmd.slice(5);
             window.location.hash = '#/notes';
             if (webUi.currentView === 'notes') onRender('notes');
+        } else if (cmd.startsWith('weekly:')) {
+            webUi.selectedWeeklyId = cmd.slice(7);
+            window.location.hash = '#/weeklies';
+            if (webUi.currentView === 'weeklies') onRender('weeklies');
         } else if (cmd.startsWith('feed:')) {
             window.location.hash = '#/feeds';
         } else if (cmd.startsWith('bookmark:')) {

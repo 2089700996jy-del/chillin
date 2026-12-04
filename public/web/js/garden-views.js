@@ -9,7 +9,9 @@ import {
     apiSyncBookmark,
     apiSyncFeed,
     apiSyncNote,
+    apiSyncWeekly,
     saveBookmarksDatabase,
+    saveDatabase,
     saveFeedsDatabase,
     saveNotesDatabase,
     stampLocalUpdate,
@@ -351,5 +353,138 @@ export function bindBookmarksHandlers(onRender) {
         saveBookmarksDatabase();
         onRender('bookmarks');
         apiSyncBookmark({ id }, 'DELETE').catch(() => {});
+    });
+}
+
+/* ==================== 周记 Weeklies ==================== */
+export function renderWeekliesView() {
+    const weeklies = [...(state.database || [])].sort((a, b) => Number(b.id) - Number(a.id));
+    let active = weeklies.find((w) => String(w.id) === String(webUi.selectedWeeklyId)) || null;
+    if (!active && !webUi.creatingWeekly && weeklies.length) {
+        active = weeklies[0];
+        webUi.selectedWeeklyId = String(active.id);
+    }
+
+    const listHtml = weeklies.length
+        ? weeklies.map((w) => {
+            const isSel = active && String(w.id) === String(active.id) && !webUi.creatingWeekly;
+            return `
+                <button type="button" class="web-note-nav-item ${isSel ? 'active' : ''}" data-select-weekly="${escapeHtml(String(w.id))}">
+                    <span class="web-note-nav-title">${escapeHtml(w.title || '未命名周记')}</span>
+                    <span class="web-list-meta">${escapeHtml(w.date || w.updated_at || '')}</span>
+                </button>
+            `;
+        }).join('')
+        : '<div class="web-list-meta" style="padding:12px;">暂无周记</div>';
+
+    const titleVal = webUi.creatingWeekly ? '' : (active?.title || '');
+    const contentVal = webUi.creatingWeekly ? '' : (active?.content || active?.summary || '');
+    const previewHtml = markdownToHtml(contentVal || '*暂无正文*');
+
+    return `
+        <div class="web-title-row">
+            <h1 class="web-page-title">周记</h1>
+            <div class="web-action-btns">
+                ${syncBadgeHtml()}
+                <button type="button" id="web-weekly-new" class="web-btn-obsidian web-press">新建周记</button>
+            </div>
+        </div>
+
+        <div class="web-notes-workbench">
+            <div class="web-card-surface web-notes-list-pane">${listHtml}</div>
+            <div class="web-card-surface web-notes-editor-pane">
+                <div class="web-editor-toolbar">
+                    <div class="web-seg-group" role="tablist" aria-label="周记编辑与预览切换">
+                        <button type="button" class="web-seg-btn ${!webUi.weeklyPreview ? 'active' : ''}" data-weekly-mode="edit">编辑</button>
+                        <button type="button" class="web-seg-btn ${webUi.weeklyPreview ? 'active' : ''}" data-weekly-mode="preview">预览</button>
+                    </div>
+                    <div class="web-action-btns">
+                        ${active && !webUi.creatingWeekly
+                            ? `<button type="button" class="web-btn-inline-danger web-press" data-del-weekly data-id="${escapeHtml(String(active.id))}">删除</button>`
+                            : ''}
+                        <button type="button" id="web-weekly-save" class="web-btn-obsidian web-press">保存</button>
+                    </div>
+                </div>
+                <input id="web-weekly-title" class="web-note-title-input" type="text" value="${escapeHtml(titleVal)}" placeholder="输入周记标题…" aria-label="周记标题">
+                ${webUi.weeklyPreview
+                    ? `<div class="web-markdown-preview">${previewHtml}</div>`
+                    : `<textarea id="web-weekly-content" class="web-note-textarea" placeholder="记录本周思考与复盘（支持 Markdown）…" aria-label="周记正文">${escapeHtml(contentVal)}</textarea>`
+                }
+            </div>
+        </div>
+    `;
+}
+
+export function bindWeekliesHandlers(onRender) {
+    document.getElementById('web-sync-badge')?.addEventListener('click', () => {
+        syncFromApi(true).catch(() => {});
+    });
+    document.getElementById('web-weekly-new')?.addEventListener('click', () => {
+        webUi.creatingWeekly = true;
+        webUi.weeklyPreview = false;
+        onRender('weeklies');
+        setTimeout(() => document.getElementById('web-weekly-title')?.focus(), 20);
+    });
+    document.querySelectorAll('[data-select-weekly]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            webUi.creatingWeekly = false;
+            webUi.selectedWeeklyId = btn.getAttribute('data-select-weekly');
+            onRender('weeklies');
+        });
+    });
+    document.querySelectorAll('[data-weekly-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            webUi.weeklyPreview = btn.getAttribute('data-weekly-mode') === 'preview';
+            onRender('weeklies');
+        });
+    });
+
+    const saveBtn = document.getElementById('web-weekly-save');
+    saveBtn?.addEventListener('click', async () => {
+        const title = document.getElementById('web-weekly-title')?.value.trim() || '';
+        const contentEl = document.getElementById('web-weekly-content');
+        const existing = !webUi.creatingWeekly
+            ? (state.database || []).find((w) => String(w.id) === String(webUi.selectedWeeklyId))
+            : null;
+        const content = contentEl ? contentEl.value : (existing?.content || '');
+        if (!title && !content.trim()) return;
+
+        saveBtn.disabled = true;
+        saveBtn.textContent = '保存中…';
+        const isEdit = !!existing;
+        const nextWeekly = {
+            ...(existing || {}),
+            id: isEdit ? existing.id : Date.now(),
+            title: title || '未命名周记',
+            content,
+            summary: content.slice(0, 120),
+            date: existing ? existing.date : getChineseDate(),
+        };
+        stampLocalUpdate(nextWeekly);
+        if (isEdit) {
+            const idx = state.database.findIndex((w) => String(w.id) === String(existing.id));
+            if (idx !== -1) state.database[idx] = nextWeekly;
+        } else {
+            state.database.push(nextWeekly);
+        }
+        webUi.creatingWeekly = false;
+        webUi.selectedWeeklyId = String(nextWeekly.id);
+        saveDatabase();
+        try {
+            await apiSyncWeekly(nextWeekly, isEdit ? 'PUT' : 'POST');
+        } catch (err) {
+            console.warn('[web/weeklies] sync failed:', err);
+        }
+        onRender('weeklies');
+    });
+
+    bindTwoStepDelete('[data-del-weekly]', async (id) => {
+        if (!id) return;
+        addDeletedId(id, 'weeklies');
+        state.database = (state.database || []).filter((w) => String(w.id) !== String(id));
+        webUi.selectedWeeklyId = null;
+        saveDatabase();
+        onRender('weeklies');
+        apiSyncWeekly({ id }, 'DELETE').catch(() => {});
     });
 }

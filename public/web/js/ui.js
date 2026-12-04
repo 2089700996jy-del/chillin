@@ -11,10 +11,14 @@ export const webUi = {
     selectedNoteId: null,
     creatingNote: false,
     notePreview: false,
+    selectedWeeklyId: null,
+    creatingWeekly: false,
+    weeklyPreview: false,
     agentGoals: null,
     agentApprovals: null,
     clawStatus: null,
     outreachStatus: null,
+    aiHistory: [],
     syncMessage: '就绪',
     syncTone: 'info',
 };
@@ -22,6 +26,7 @@ export const webUi = {
 export const WEB_VIEW_TITLES = {
     ops: '运维工作台',
     agent: 'Agent 协同',
+    weeklies: '周记',
     notes: '知识笔记',
     feeds: '随手记',
     bookmarks: '灵感收藏',

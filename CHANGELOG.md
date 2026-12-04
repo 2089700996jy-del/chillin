@@ -1,7 +1,13 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T03:11:05.523Z · 提交数：608
+> 生成时间：2026-12-04T03:19:09.621Z · 提交数：609
+
+## 2026-12-04
+
+### ✨ 新功能
+
+- **web**: bridge P0 ops/search and P1 garden/agent features
 
 ## 2026-12-03
 
