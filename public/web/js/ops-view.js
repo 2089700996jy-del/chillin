@@ -94,9 +94,12 @@ function computeOpsSummary(overview) {
             cta: '核对 SHA',
         });
     }
-    const failingTasks = tasks.filter((t) => Number(t.consecutive_failures || 0) > 0 || t.heartbeatStale || t.nearTimeout);
+    const failingTasks = tasks.filter((t) => {
+        const st = String(t.status || '').toLowerCase();
+        return Number(t.consecutive_failures || 0) > 0 || st === 'failed' || st === 'error' || t.nearTimeout;
+    });
     for (const t of failingTasks) {
-        const reason = t.heartbeatStale ? '心跳延迟' : (t.nearTimeout ? '接近超时' : `连续失败 ${t.consecutive_failures} 次`);
+        const reason = t.nearTimeout ? '接近超时' : `连续失败 ${t.consecutive_failures || 1} 次`;
         attentionItems.push({
             label: `${t.display_name || t.task_key} · ${reason}`,
             seg: 'workers',
