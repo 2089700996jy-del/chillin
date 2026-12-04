@@ -1,7 +1,7 @@
 # 更新日志 (CHANGELOG)
 
 > 本文件由 `npm run changelog` 从 git 提交历史自动生成，请勿手工编辑。
-> 生成时间：2026-12-04T03:44:42.168Z · 提交数：612
+> 生成时间：2026-12-04T03:50:43.035Z · 提交数：613
 
 ## 2026-12-04
 
@@ -12,6 +12,7 @@
 
 ### 🐛 缺陷修复
 
+- **web**: resolve sessionInitPromise deadlock and settings flex overlap
 - **web**: support bidirectional card toggles and smooth in-place SHA drawer
 - **web**: polish ops transparency, toast, drafts, upload, and agent details
 

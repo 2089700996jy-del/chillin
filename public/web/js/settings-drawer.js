@@ -16,7 +16,7 @@ async function loadSessionsHtml(container) {
     if (!container) return;
     setHtml(container, '<div class="web-list-meta">正在读取登录设备…</div>');
     try {
-        const res = await apiRequest('/api/auth/sessions');
+        const res = await apiRequest('/api/auth/sessions', { timeout: 10000 });
         const list = Array.isArray(res) ? res : (res?.sessions || []);
         if (!list.length) {
             setHtml(container, '<div class="web-list-meta">暂无活跃设备记录</div>');

@@ -1,6 +1,6 @@
 // Chillin Service Worker — 网络优先，离线回退缓存，防模块语法崩溃
-const CACHE_NAME = 'chillin-v345';
-const APP_V = '2.5.298';
+const CACHE_NAME = 'chillin-v346';
+const APP_V = '2.5.299';
 const ASSETS = [
     '/',
     '/index.html',
@@ -85,6 +85,7 @@ self.addEventListener('fetch', (e) => {
     const url = new URL(e.request.url);
     if (url.origin !== self.location.origin) return;      // 只处理同源
     if (url.pathname.startsWith('/api/') || url.pathname === '/version.json') return; // API 与版本探活直接穿透网络，绝不缓存
+    if (url.pathname === '/web' || url.pathname.startsWith('/web/')) return; // 桌面 Web 端直连网络，不走 PWA 离线缓存
 
     /**
      * 先写缓存、再返回响应——但写入挂在 waitUntil 上，不让用户等它。
