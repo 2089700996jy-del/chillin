@@ -1,9 +1,9 @@
 /**
- * P1 Digital Garden views for /web/: Feeds (quick capture + delete),
- * Notes (two-column editor + Markdown/wikilink preview + delete), Bookmarks CRUD.
+ * P1/P2 Digital Garden views for /web/: Feeds, Notes, Bookmarks, Weeklies
+ * with search filtering, draft protection, Ctrl+S save, R2 image upload/paste, and [[wikilink]] jump.
  */
 import { state } from '../../js/state.js';
-import { escapeHtml, getChineseDate, getEast8Time, markdownToHtml } from '../../js/utils.js';
+import { escapeHtml, getChineseDate, getEast8Time, markdownToHtml, showToast } from '../../js/utils.js';
 import {
     addDeletedId,
     apiSyncBookmark,
@@ -59,31 +59,103 @@ function bindTwoStepDelete(selector, onConfirm) {
     });
 }
 
+async function handleImageUpload(file, targetEl, triggerBtn, onAfterInsert) {
+    if (!file || !targetEl) return;
+    try {
+        const { uploadSingleImage } = await import('../../js/upload.js');
+        await uploadSingleImage(file, { targetInput: targetEl, mode: 'markdown', btn: triggerBtn || null });
+        if (typeof onAfterInsert === 'function') onAfterInsert();
+    } catch (err) {
+        showToast(err?.message || '图片上传失败', 'error');
+    }
+}
+
+function bindImagePasteAndPick({ textareaId, fileInputId, btnId, onInserted }) {
+    const ta = document.getElementById(textareaId);
+    const fileIn = document.getElementById(fileInputId);
+    const btn = document.getElementById(btnId);
+
+    btn?.addEventListener('click', () => fileIn?.click());
+    fileIn?.addEventListener('change', () => {
+        const f = fileIn.files && fileIn.files[0];
+        if (f) handleImageUpload(f, ta, btn, onInserted);
+        fileIn.value = '';
+    });
+    ta?.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const item of items) {
+            if (item.type && item.type.startsWith('image/')) {
+                const file = item.getAsFile();
+                if (file) {
+                    e.preventDefault();
+                    handleImageUpload(file, ta, btn, onInserted);
+                    break;
+                }
+            }
+        }
+    });
+}
+
+function bindWikilinkClicks(container, onRender) {
+    if (!container) return;
+    container.addEventListener('click', (e) => {
+        const pill = e.target.closest('.wikilink-pill, [data-wikilink]');
+        if (!pill) return;
+        e.preventDefault();
+        const targetTitle = (pill.getAttribute('data-target') || pill.getAttribute('data-wikilink') || pill.textContent || '').trim();
+        if (!targetTitle) return;
+        const hit = (state.notesDatabase || []).find(
+            (n) => String(n.title || '').trim().toLowerCase() === targetTitle.toLowerCase()
+        );
+        if (hit) {
+            webUi.creatingNote = false;
+            webUi.selectedNoteId = String(hit.id);
+            webUi.notePreview = false;
+            window.location.hash = '#/notes';
+            if (webUi.currentView === 'notes') onRender('notes');
+        } else {
+            showToast(`未找到笔记「${targetTitle}」`, 'info');
+        }
+    });
+}
+
 /* ==================== 随手记 Feeds ==================== */
 export function renderFeedsView() {
-    const feeds = state.feedsDatabase || [];
+    const allFeeds = state.feedsDatabase || [];
+    const q = webUi.feedQuery.trim().toLowerCase();
+    const feeds = q
+        ? allFeeds.filter((f) => String(f.content || '').toLowerCase().includes(q))
+        : allFeeds;
+
     const rows = feeds.length
-        ? feeds.slice(0, 50).map((f) => `
+        ? feeds.slice(0, 60).map((f) => `
             <div class="web-feed-item">
-                <div class="web-feed-body">${escapeHtml(f.content || '')}</div>
+                <div class="web-feed-body">${markdownToHtml(f.content || '')}</div>
                 <div class="web-feed-foot">
                     <span class="web-list-meta">${escapeHtml(f.created_at || f.updated_at || '')}</span>
                     <button type="button" class="web-btn-inline-danger web-press" data-del-feed data-id="${escapeHtml(String(f.id))}">删除</button>
                 </div>
             </div>
         `).join('')
-        : '<div class="web-list-row"><span>暂无随手记，在上方输入一条想法吧</span><span class="web-list-meta">—</span></div>';
+        : `<div class="web-list-row"><span>${q ? '没有匹配的随手记' : '暂无随手记，在上方输入一条想法吧'}</span><span class="web-list-meta">—</span></div>`;
 
     return `
         <div class="web-title-row">
             <h1 class="web-page-title">随手记</h1>
-            ${syncBadgeHtml()}
+            <div class="web-action-btns">
+                <input id="web-feed-filter" class="web-input-sm web-filter-input" type="search" value="${escapeHtml(webUi.feedQuery)}" placeholder="过滤随手记…" aria-label="过滤随手记">
+                ${syncBadgeHtml()}
+            </div>
         </div>
 
         <form id="web-feed-form" class="web-card-surface web-compose-box">
-            <textarea id="web-feed-input" class="web-textarea" rows="2" placeholder="记下此刻的想法…（支持 #标签，Ctrl/Cmd + Enter 发送）" aria-label="随手记内容"></textarea>
+            <textarea id="web-feed-input" class="web-textarea" rows="2" placeholder="记下此刻的想法…（支持 #标签、粘贴图片，Ctrl/Cmd + Enter 发送）" aria-label="随手记内容"></textarea>
+            <input id="web-feed-file" type="file" accept="image/*" hidden>
             <div class="web-compose-actions">
-                <span class="web-list-meta">${escapeHtml(String(feeds.length))} 条记录</span>
+                <div class="web-action-btns">
+                    <button type="button" id="web-feed-upload" class="web-btn-outline web-press">插入图片</button>
+                    <span class="web-list-meta">${escapeHtml(String(feeds.length))} 条记录</span>
+                </div>
                 <button type="submit" id="web-feed-submit" class="web-btn-obsidian web-press">发送随手记</button>
             </div>
         </form>
@@ -95,6 +167,21 @@ export function renderFeedsView() {
 export function bindFeedsHandlers(onRender) {
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
+    });
+
+    const filterEl = document.getElementById('web-feed-filter');
+    filterEl?.addEventListener('input', () => {
+        const pos = filterEl.selectionStart;
+        webUi.feedQuery = filterEl.value;
+        onRender('feeds');
+        const next = document.getElementById('web-feed-filter');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+
+    bindImagePasteAndPick({
+        textareaId: 'web-feed-input',
+        fileInputId: 'web-feed-file',
+        btnId: 'web-feed-upload',
     });
 
     const form = document.getElementById('web-feed-form');
@@ -119,10 +206,11 @@ export function bindFeedsHandlers(onRender) {
         state.feedsDatabase.unshift(newFeed);
         saveFeedsDatabase();
         onRender('feeds');
+        showToast('随手记已保存', 'success');
         try {
             await apiSyncFeed(newFeed, 'POST');
         } catch (err) {
-            console.warn('[web/feeds] sync failed:', err);
+            showToast('云端同步失败，已暂存本地', 'warn');
         }
     };
 
@@ -144,14 +232,37 @@ export function bindFeedsHandlers(onRender) {
         state.feedsDatabase = (state.feedsDatabase || []).filter((f) => String(f.id) !== String(id));
         saveFeedsDatabase();
         onRender('feeds');
+        showToast('已删除随手记', 'info');
         apiSyncFeed({ id }, 'DELETE').catch(() => {});
     });
 }
 
 /* ==================== 知识笔记 Notes ==================== */
+const NOTE_DRAFT_KEY = 'chillin_web_note_draft';
+
+function readDraft(key) {
+    try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+}
+
+function saveDraft(key, payload) {
+    try { localStorage.setItem(key, JSON.stringify(payload)); } catch { /* ignore */ }
+}
+
+function clearDraft(key) {
+    try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
+
 export function renderNotesView() {
-    const notes = [...(state.notesDatabase || [])].sort((a, b) => Number(b.id) - Number(a.id));
-    let activeNote = notes.find((n) => String(n.id) === String(webUi.selectedNoteId)) || null;
+    const allNotes = [...(state.notesDatabase || [])].sort((a, b) => Number(b.id) - Number(a.id));
+    const q = webUi.noteQuery.trim().toLowerCase();
+    const notes = q
+        ? allNotes.filter((n) => (n.title || '').toLowerCase().includes(q) || (n.content || '').toLowerCase().includes(q))
+        : allNotes;
+
+    let activeNote = allNotes.find((n) => String(n.id) === String(webUi.selectedNoteId)) || null;
     if (!activeNote && !webUi.creatingNote && notes.length) {
         activeNote = notes[0];
         webUi.selectedNoteId = String(activeNote.id);
@@ -167,10 +278,12 @@ export function renderNotesView() {
                 </button>
             `;
         }).join('')
-        : '<div class="web-list-meta" style="padding:12px;">暂无笔记</div>';
+        : '<div class="web-list-meta" style="padding:12px;">没有匹配的笔记</div>';
 
-    const titleVal = webUi.creatingNote ? '' : (activeNote?.title || '');
-    const contentVal = webUi.creatingNote ? '' : (activeNote?.content || '');
+    const draft = readDraft(NOTE_DRAFT_KEY);
+    const useDraft = draft && String(draft.id || '') === String(webUi.creatingNote ? 'new' : (activeNote?.id || ''));
+    const titleVal = useDraft ? draft.title : (webUi.creatingNote ? '' : (activeNote?.title || ''));
+    const contentVal = useDraft ? draft.content : (webUi.creatingNote ? '' : (activeNote?.content || ''));
     const previewHtml = markdownToHtml(contentVal || '*暂无正文*');
 
     return `
@@ -183,7 +296,10 @@ export function renderNotesView() {
         </div>
 
         <div class="web-notes-workbench">
-            <div class="web-card-surface web-notes-list-pane">${listHtml}</div>
+            <div class="web-card-surface web-notes-list-pane">
+                <input id="web-note-filter" class="web-input-sm" style="margin-bottom:8px;" type="search" value="${escapeHtml(webUi.noteQuery)}" placeholder="筛选笔记…" aria-label="筛选笔记">
+                ${listHtml}
+            </div>
 
             <div class="web-card-surface web-notes-editor-pane">
                 <div class="web-editor-toolbar">
@@ -192,6 +308,9 @@ export function renderNotesView() {
                         <button type="button" class="web-seg-btn ${webUi.notePreview ? 'active' : ''}" data-note-mode="preview">预览</button>
                     </div>
                     <div class="web-action-btns">
+                        <span id="web-note-dirty-pill" class="web-list-meta ${webUi.noteDirty || useDraft ? '' : 'hidden'}">未保存草稿</span>
+                        <input id="web-note-file" type="file" accept="image/*" hidden>
+                        <button type="button" id="web-note-upload" class="web-btn-outline web-press">插图</button>
                         ${activeNote && !webUi.creatingNote
                             ? `<button type="button" class="web-btn-inline-danger web-press" data-del-note data-id="${escapeHtml(String(activeNote.id))}">删除</button>`
                             : ''}
@@ -202,8 +321,8 @@ export function renderNotesView() {
                 <input id="web-note-title" class="web-note-title-input" type="text" value="${escapeHtml(titleVal)}" placeholder="输入笔记标题…" aria-label="笔记标题">
 
                 ${webUi.notePreview
-                    ? `<div class="web-markdown-preview">${previewHtml}</div>`
-                    : `<textarea id="web-note-content" class="web-note-textarea" placeholder="支持 Markdown 与 [[双向链接]]…" aria-label="笔记正文">${escapeHtml(contentVal)}</textarea>`
+                    ? `<div id="web-note-preview-box" class="web-markdown-preview">${previewHtml}</div>`
+                    : `<textarea id="web-note-content" class="web-note-textarea" placeholder="支持 Markdown、粘贴图片、[[双向链接]] 与 Ctrl/Cmd+S 保存…" aria-label="笔记正文">${escapeHtml(contentVal)}</textarea>`
                 }
             </div>
         </div>
@@ -215,7 +334,44 @@ export function bindNotesHandlers(onRender) {
         syncFromApi(true).catch(() => {});
     });
 
+    const filterEl = document.getElementById('web-note-filter');
+    filterEl?.addEventListener('input', () => {
+        const pos = filterEl.selectionStart;
+        webUi.noteQuery = filterEl.value;
+        onRender('notes');
+        const next = document.getElementById('web-note-filter');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+
+    const markDirty = () => {
+        webUi.noteDirty = true;
+        document.getElementById('web-note-dirty-pill')?.classList.remove('hidden');
+        const id = webUi.creatingNote ? 'new' : (webUi.selectedNoteId || '');
+        const title = document.getElementById('web-note-title')?.value || '';
+        const content = document.getElementById('web-note-content')?.value || '';
+        saveDraft(NOTE_DRAFT_KEY, { id, title, content });
+    };
+
+    document.getElementById('web-note-title')?.addEventListener('input', markDirty);
+    document.getElementById('web-note-content')?.addEventListener('input', markDirty);
+
+    bindImagePasteAndPick({
+        textareaId: 'web-note-content',
+        fileInputId: 'web-note-file',
+        btnId: 'web-note-upload',
+        onInserted: markDirty,
+    });
+
+    bindWikilinkClicks(document.getElementById('web-note-preview-box'), onRender);
+
+    const confirmDiscardIfDirty = () => {
+        if (!webUi.noteDirty) return true;
+        return window.confirm('当前笔记有未保存的修改（草稿已暂存本地），确定切换吗？');
+    };
+
     document.getElementById('web-note-new')?.addEventListener('click', () => {
+        if (!confirmDiscardIfDirty()) return;
+        webUi.noteDirty = false;
         webUi.creatingNote = true;
         webUi.notePreview = false;
         onRender('notes');
@@ -224,6 +380,8 @@ export function bindNotesHandlers(onRender) {
 
     document.querySelectorAll('[data-select-note]').forEach((btn) => {
         btn.addEventListener('click', () => {
+            if (!confirmDiscardIfDirty()) return;
+            webUi.noteDirty = false;
             webUi.creatingNote = false;
             webUi.selectedNoteId = btn.getAttribute('data-select-note');
             onRender('notes');
@@ -238,17 +396,17 @@ export function bindNotesHandlers(onRender) {
     });
 
     const saveBtn = document.getElementById('web-note-save');
-    saveBtn?.addEventListener('click', async () => {
+    const doSave = async () => {
         const title = document.getElementById('web-note-title')?.value.trim() || '';
         const contentEl = document.getElementById('web-note-content');
         const existing = !webUi.creatingNote
             ? (state.notesDatabase || []).find((n) => String(n.id) === String(webUi.selectedNoteId))
             : null;
-        const content = contentEl ? contentEl.value : (existing?.content || '');
+        const draft = readDraft(NOTE_DRAFT_KEY);
+        const content = contentEl ? contentEl.value : (draft?.content ?? existing?.content ?? '');
         if (!title && !content.trim()) return;
 
-        saveBtn.disabled = true;
-        saveBtn.textContent = '保存中…';
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
         const isEdit = !!existing;
         const nextNote = {
             id: isEdit ? existing.id : Date.now(),
@@ -264,15 +422,26 @@ export function bindNotesHandlers(onRender) {
         } else {
             state.notesDatabase.push(nextNote);
         }
+        webUi.noteDirty = false;
+        clearDraft(NOTE_DRAFT_KEY);
         webUi.creatingNote = false;
         webUi.selectedNoteId = String(nextNote.id);
         saveNotesDatabase();
+        showToast('笔记已保存', 'success');
         try {
             await apiSyncNote(nextNote, isEdit ? 'PUT' : 'POST');
-        } catch (err) {
-            console.warn('[web/notes] sync failed:', err);
+        } catch {
+            showToast('云端同步失败，已暂存本地', 'warn');
         }
         onRender('notes');
+    };
+
+    saveBtn?.addEventListener('click', doSave);
+    document.getElementById('web-note-content')?.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            doSave();
+        }
     });
 
     bindTwoStepDelete('[data-del-note]', async (id) => {
@@ -280,17 +449,25 @@ export function bindNotesHandlers(onRender) {
         addDeletedId(id, 'notes');
         state.notesDatabase = (state.notesDatabase || []).filter((n) => String(n.id) !== String(id));
         webUi.selectedNoteId = null;
+        webUi.noteDirty = false;
+        clearDraft(NOTE_DRAFT_KEY);
         saveNotesDatabase();
         onRender('notes');
+        showToast('已删除笔记', 'info');
         apiSyncNote({ id }, 'DELETE').catch(() => {});
     });
 }
 
 /* ==================== 灵感收藏 Bookmarks ==================== */
 export function renderBookmarksView() {
-    const bookmarks = state.bookmarksDatabase || [];
+    const all = state.bookmarksDatabase || [];
+    const q = webUi.bookmarkQuery.trim().toLowerCase();
+    const bookmarks = q
+        ? all.filter((b) => (b.title || '').toLowerCase().includes(q) || (b.url || '').toLowerCase().includes(q))
+        : all;
+
     const rows = bookmarks.length
-        ? bookmarks.slice(0, 50).map((b) => {
+        ? bookmarks.slice(0, 60).map((b) => {
             const href = safeHref(b.url);
             return `
                 <div class="web-list-row">
@@ -309,7 +486,10 @@ export function renderBookmarksView() {
     return `
         <div class="web-title-row">
             <h1 class="web-page-title">灵感收藏</h1>
-            ${syncBadgeHtml()}
+            <div class="web-action-btns">
+                <input id="web-bm-filter" class="web-input-sm web-filter-input" type="search" value="${escapeHtml(webUi.bookmarkQuery)}" placeholder="筛选收藏…" aria-label="筛选收藏">
+                ${syncBadgeHtml()}
+            </div>
         </div>
 
         <form id="web-bm-form" class="web-card-surface web-bm-compose">
@@ -325,6 +505,15 @@ export function renderBookmarksView() {
 export function bindBookmarksHandlers(onRender) {
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
+    });
+
+    const filterEl = document.getElementById('web-bm-filter');
+    filterEl?.addEventListener('input', () => {
+        const pos = filterEl.selectionStart;
+        webUi.bookmarkQuery = filterEl.value;
+        onRender('bookmarks');
+        const next = document.getElementById('web-bm-filter');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
     });
 
     document.getElementById('web-bm-form')?.addEventListener('submit', async (e) => {
@@ -343,6 +532,7 @@ export function bindBookmarksHandlers(onRender) {
         state.bookmarksDatabase.unshift(item);
         saveBookmarksDatabase();
         onRender('bookmarks');
+        showToast('已添加到灵感收藏', 'success');
         apiSyncBookmark(item, 'POST').catch(() => {});
     });
 
@@ -352,14 +542,22 @@ export function bindBookmarksHandlers(onRender) {
         state.bookmarksDatabase = (state.bookmarksDatabase || []).filter((b) => String(b.id) !== String(id));
         saveBookmarksDatabase();
         onRender('bookmarks');
+        showToast('已删除收藏', 'info');
         apiSyncBookmark({ id }, 'DELETE').catch(() => {});
     });
 }
 
 /* ==================== 周记 Weeklies ==================== */
+const WEEKLY_DRAFT_KEY = 'chillin_web_weekly_draft';
+
 export function renderWeekliesView() {
-    const weeklies = [...(state.database || [])].sort((a, b) => Number(b.id) - Number(a.id));
-    let active = weeklies.find((w) => String(w.id) === String(webUi.selectedWeeklyId)) || null;
+    const allWeeklies = [...(state.database || [])].sort((a, b) => Number(b.id) - Number(a.id));
+    const q = webUi.weeklyQuery.trim().toLowerCase();
+    const weeklies = q
+        ? allWeeklies.filter((w) => (w.title || '').toLowerCase().includes(q) || (w.content || w.summary || '').toLowerCase().includes(q))
+        : allWeeklies;
+
+    let active = allWeeklies.find((w) => String(w.id) === String(webUi.selectedWeeklyId)) || null;
     if (!active && !webUi.creatingWeekly && weeklies.length) {
         active = weeklies[0];
         webUi.selectedWeeklyId = String(active.id);
@@ -375,10 +573,12 @@ export function renderWeekliesView() {
                 </button>
             `;
         }).join('')
-        : '<div class="web-list-meta" style="padding:12px;">暂无周记</div>';
+        : '<div class="web-list-meta" style="padding:12px;">没有匹配的周记</div>';
 
-    const titleVal = webUi.creatingWeekly ? '' : (active?.title || '');
-    const contentVal = webUi.creatingWeekly ? '' : (active?.content || active?.summary || '');
+    const draft = readDraft(WEEKLY_DRAFT_KEY);
+    const useDraft = draft && String(draft.id || '') === String(webUi.creatingWeekly ? 'new' : (active?.id || ''));
+    const titleVal = useDraft ? draft.title : (webUi.creatingWeekly ? '' : (active?.title || ''));
+    const contentVal = useDraft ? draft.content : (webUi.creatingWeekly ? '' : (active?.content || active?.summary || ''));
     const previewHtml = markdownToHtml(contentVal || '*暂无正文*');
 
     return `
@@ -391,7 +591,10 @@ export function renderWeekliesView() {
         </div>
 
         <div class="web-notes-workbench">
-            <div class="web-card-surface web-notes-list-pane">${listHtml}</div>
+            <div class="web-card-surface web-notes-list-pane">
+                <input id="web-weekly-filter" class="web-input-sm" style="margin-bottom:8px;" type="search" value="${escapeHtml(webUi.weeklyQuery)}" placeholder="筛选周记…" aria-label="筛选周记">
+                ${listHtml}
+            </div>
             <div class="web-card-surface web-notes-editor-pane">
                 <div class="web-editor-toolbar">
                     <div class="web-seg-group" role="tablist" aria-label="周记编辑与预览切换">
@@ -399,6 +602,9 @@ export function renderWeekliesView() {
                         <button type="button" class="web-seg-btn ${webUi.weeklyPreview ? 'active' : ''}" data-weekly-mode="preview">预览</button>
                     </div>
                     <div class="web-action-btns">
+                        <span id="web-weekly-dirty-pill" class="web-list-meta ${webUi.weeklyDirty || useDraft ? '' : 'hidden'}">未保存草稿</span>
+                        <input id="web-weekly-file" type="file" accept="image/*" hidden>
+                        <button type="button" id="web-weekly-upload" class="web-btn-outline web-press">插图</button>
                         ${active && !webUi.creatingWeekly
                             ? `<button type="button" class="web-btn-inline-danger web-press" data-del-weekly data-id="${escapeHtml(String(active.id))}">删除</button>`
                             : ''}
@@ -407,8 +613,8 @@ export function renderWeekliesView() {
                 </div>
                 <input id="web-weekly-title" class="web-note-title-input" type="text" value="${escapeHtml(titleVal)}" placeholder="输入周记标题…" aria-label="周记标题">
                 ${webUi.weeklyPreview
-                    ? `<div class="web-markdown-preview">${previewHtml}</div>`
-                    : `<textarea id="web-weekly-content" class="web-note-textarea" placeholder="记录本周思考与复盘（支持 Markdown）…" aria-label="周记正文">${escapeHtml(contentVal)}</textarea>`
+                    ? `<div id="web-weekly-preview-box" class="web-markdown-preview">${previewHtml}</div>`
+                    : `<textarea id="web-weekly-content" class="web-note-textarea" placeholder="记录本周思考与复盘（支持 Markdown、粘贴图片、Ctrl/Cmd+S 保存）…" aria-label="周记正文">${escapeHtml(contentVal)}</textarea>`
                 }
             </div>
         </div>
@@ -419,7 +625,45 @@ export function bindWeekliesHandlers(onRender) {
     document.getElementById('web-sync-badge')?.addEventListener('click', () => {
         syncFromApi(true).catch(() => {});
     });
+
+    const filterEl = document.getElementById('web-weekly-filter');
+    filterEl?.addEventListener('input', () => {
+        const pos = filterEl.selectionStart;
+        webUi.weeklyQuery = filterEl.value;
+        onRender('weeklies');
+        const next = document.getElementById('web-weekly-filter');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+    });
+
+    const markDirty = () => {
+        webUi.weeklyDirty = true;
+        document.getElementById('web-weekly-dirty-pill')?.classList.remove('hidden');
+        const id = webUi.creatingWeekly ? 'new' : (webUi.selectedWeeklyId || '');
+        const title = document.getElementById('web-weekly-title')?.value || '';
+        const content = document.getElementById('web-weekly-content')?.value || '';
+        saveDraft(WEEKLY_DRAFT_KEY, { id, title, content });
+    };
+
+    document.getElementById('web-weekly-title')?.addEventListener('input', markDirty);
+    document.getElementById('web-weekly-content')?.addEventListener('input', markDirty);
+
+    bindImagePasteAndPick({
+        textareaId: 'web-weekly-content',
+        fileInputId: 'web-weekly-file',
+        btnId: 'web-weekly-upload',
+        onInserted: markDirty,
+    });
+
+    bindWikilinkClicks(document.getElementById('web-weekly-preview-box'), onRender);
+
+    const confirmDiscardIfDirty = () => {
+        if (!webUi.weeklyDirty) return true;
+        return window.confirm('当前周记有未保存的修改（草稿已暂存本地），确定切换吗？');
+    };
+
     document.getElementById('web-weekly-new')?.addEventListener('click', () => {
+        if (!confirmDiscardIfDirty()) return;
+        webUi.weeklyDirty = false;
         webUi.creatingWeekly = true;
         webUi.weeklyPreview = false;
         onRender('weeklies');
@@ -427,6 +671,8 @@ export function bindWeekliesHandlers(onRender) {
     });
     document.querySelectorAll('[data-select-weekly]').forEach((btn) => {
         btn.addEventListener('click', () => {
+            if (!confirmDiscardIfDirty()) return;
+            webUi.weeklyDirty = false;
             webUi.creatingWeekly = false;
             webUi.selectedWeeklyId = btn.getAttribute('data-select-weekly');
             onRender('weeklies');
@@ -440,17 +686,17 @@ export function bindWeekliesHandlers(onRender) {
     });
 
     const saveBtn = document.getElementById('web-weekly-save');
-    saveBtn?.addEventListener('click', async () => {
+    const doSave = async () => {
         const title = document.getElementById('web-weekly-title')?.value.trim() || '';
         const contentEl = document.getElementById('web-weekly-content');
         const existing = !webUi.creatingWeekly
             ? (state.database || []).find((w) => String(w.id) === String(webUi.selectedWeeklyId))
             : null;
-        const content = contentEl ? contentEl.value : (existing?.content || '');
+        const draft = readDraft(WEEKLY_DRAFT_KEY);
+        const content = contentEl ? contentEl.value : (draft?.content ?? existing?.content ?? '');
         if (!title && !content.trim()) return;
 
-        saveBtn.disabled = true;
-        saveBtn.textContent = '保存中…';
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
         const isEdit = !!existing;
         const nextWeekly = {
             ...(existing || {}),
@@ -467,15 +713,26 @@ export function bindWeekliesHandlers(onRender) {
         } else {
             state.database.push(nextWeekly);
         }
+        webUi.weeklyDirty = false;
+        clearDraft(WEEKLY_DRAFT_KEY);
         webUi.creatingWeekly = false;
         webUi.selectedWeeklyId = String(nextWeekly.id);
         saveDatabase();
+        showToast('周记已保存', 'success');
         try {
             await apiSyncWeekly(nextWeekly, isEdit ? 'PUT' : 'POST');
-        } catch (err) {
-            console.warn('[web/weeklies] sync failed:', err);
+        } catch {
+            showToast('云端同步失败，已暂存本地', 'warn');
         }
         onRender('weeklies');
+    };
+
+    saveBtn?.addEventListener('click', doSave);
+    document.getElementById('web-weekly-content')?.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+            e.preventDefault();
+            doSave();
+        }
     });
 
     bindTwoStepDelete('[data-del-weekly]', async (id) => {
@@ -483,8 +740,11 @@ export function bindWeekliesHandlers(onRender) {
         addDeletedId(id, 'weeklies');
         state.database = (state.database || []).filter((w) => String(w.id) !== String(id));
         webUi.selectedWeeklyId = null;
+        webUi.weeklyDirty = false;
+        clearDraft(WEEKLY_DRAFT_KEY);
         saveDatabase();
         onRender('weeklies');
+        showToast('已删除周记', 'info');
         apiSyncWeekly({ id }, 'DELETE').catch(() => {});
     });
 }

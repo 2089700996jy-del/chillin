@@ -1,10 +1,17 @@
 /**
- * P2 AI Memory Echo right-side slide-over drawer for /web/.
+ * P2 AI Memory Echo right-side slide-over drawer for /web/ with Copy / Save to Note / Save to Feed actions.
  */
 import { state } from '../../js/state.js';
 import { setHtml } from '../../js/trusted-types.js';
-import { escapeHtml, markdownToHtml } from '../../js/utils.js';
-import { fetchWithFallback } from '../../js/api.js';
+import { escapeHtml, getChineseDate, getEast8Time, markdownToHtml, showToast } from '../../js/utils.js';
+import {
+    apiSyncFeed,
+    apiSyncNote,
+    fetchWithFallback,
+    saveFeedsDatabase,
+    saveNotesDatabase,
+    stampLocalUpdate,
+} from '../../js/api.js';
 import { webUi } from './ui.js';
 
 function renderMessages(listEl) {
@@ -31,18 +38,71 @@ function renderMessages(listEl) {
         return;
     }
 
-    setHtml(listEl, webUi.aiHistory.map((m) => `
-        <div class="web-ai-msg ${m.role === 'user' ? 'is-user' : 'is-bot'}">
-            <div class="web-ai-bubble">${m.role === 'user' ? escapeHtml(m.content) : markdownToHtml(m.content || '…')}</div>
-        </div>
-    `).join(''));
+    setHtml(listEl, webUi.aiHistory.map((m, idx) => {
+        const actionsHtml = m.role === 'assistant' && !m.pending && m.content
+            ? `
+                <div class="web-ai-actions">
+                    <button type="button" class="web-btn-inline-pill web-press" data-ai-copy="${idx}">复制</button>
+                    <button type="button" class="web-btn-inline-pill web-press" data-ai-note="${idx}">存为笔记</button>
+                    <button type="button" class="web-btn-inline-pill web-press" data-ai-feed="${idx}">存为随手记</button>
+                </div>
+            `
+            : '';
+        return `
+            <div class="web-ai-msg ${m.role === 'user' ? 'is-user' : 'is-bot'}">
+                <div class="web-ai-bubble">${m.role === 'user' ? escapeHtml(m.content) : markdownToHtml(m.content || '…')}</div>
+                ${actionsHtml}
+            </div>
+        `;
+    }).join(''));
+
+    listEl.querySelectorAll('[data-ai-copy]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const msg = webUi.aiHistory[Number(btn.getAttribute('data-ai-copy'))];
+            if (!msg?.content) return;
+            try {
+                await navigator.clipboard.writeText(msg.content);
+                showToast('已复制到剪贴板', 'success');
+            } catch {
+                showToast('复制失败', 'warn');
+            }
+        });
+    });
+
+    listEl.querySelectorAll('[data-ai-note]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const msg = webUi.aiHistory[Number(btn.getAttribute('data-ai-note'))];
+            if (!msg?.content) return;
+            const title = msg.content.trim().split('\n')[0].replace(/^[#*\s-]+/, '').slice(0, 32) || 'AI 记忆切片';
+            const note = { id: Date.now(), title, content: msg.content, date: getChineseDate(), annotations: [] };
+            stampLocalUpdate(note);
+            state.notesDatabase.push(note);
+            saveNotesDatabase();
+            showToast('已存为知识笔记', 'success');
+            apiSyncNote(note, 'POST').catch(() => {});
+        });
+    });
+
+    listEl.querySelectorAll('[data-ai-feed]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const msg = webUi.aiHistory[Number(btn.getAttribute('data-ai-feed'))];
+            if (!msg?.content) return;
+            const feed = { id: Date.now(), content: msg.content, type: 'text', media_url: null, summary: null, tags: [], created_at: getEast8Time().slice(0, 16) };
+            stampLocalUpdate(feed);
+            state.feedsDatabase.unshift(feed);
+            saveFeedsDatabase();
+            showToast('已存入随手记', 'success');
+            apiSyncFeed(feed, 'POST').catch(() => {});
+        });
+    });
+
     listEl.scrollTop = listEl.scrollHeight;
 }
 
 async function sendAiQuestion(question, listEl, submitBtn) {
     const history = webUi.aiHistory.slice(-6).map((m) => ({ role: m.role, content: m.content }));
     webUi.aiHistory.push({ role: 'user', content: question });
-    const botMsg = { role: 'assistant', content: '思考中…' };
+    const botMsg = { role: 'assistant', content: '思考中…', pending: true };
     webUi.aiHistory.push(botMsg);
     renderMessages(listEl);
 
@@ -97,6 +157,7 @@ async function sendAiQuestion(question, listEl, submitBtn) {
     } catch (err) {
         botMsg.content = `请求失败：${err?.message || '请稍后再试'}`;
     } finally {
+        botMsg.pending = false;
         if (submitBtn) submitBtn.disabled = false;
         renderMessages(listEl);
     }

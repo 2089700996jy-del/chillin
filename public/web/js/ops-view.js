@@ -1,9 +1,10 @@
 /**
- * P0 Ops Workbench view for /web/: Corbel KPI grid, health gauge, task-runs, and backup guard.
+ * P0 Ops Workbench view for /web/: Corbel KPI grid, dynamic health gauge,
+ * actionable attention list, task-runs, and backup guard.
  */
 import { APP_BUILD_LABEL } from '../../js/version.js';
 import { state } from '../../js/state.js';
-import { escapeHtml } from '../../js/utils.js';
+import { escapeHtml, showToast } from '../../js/utils.js';
 import {
     apiRequest,
     computeBackupGuardStatus,
@@ -27,6 +28,14 @@ function fmtTime(iso) {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return String(iso);
     return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+function computeGaugeGeometry(scoreNum) {
+    const pct = Math.max(2, Math.min(100, Number(scoreNum) || 0));
+    const theta = Math.PI * (1 - pct / 100);
+    const x = (124 + 96 * Math.cos(theta)).toFixed(1);
+    const y = (118 - 96 * Math.sin(theta)).toFixed(1);
+    return { x, y };
 }
 
 let opsFetchPromise = null;
@@ -62,14 +71,18 @@ function computeOpsSummary(overview) {
     if (!overview) {
         const isPersonalMode = state.authUser && !canAccessOps(state.authUser);
         return {
-            score: isPersonalMode ? 100 : '—',
+            score: isPersonalMode ? 100 : 0,
+            scoreDisplay: isPersonalMode ? '100' : '—',
             deltaLabel: isPersonalMode ? '正常' : '加载中',
             deltaTone: 'ok',
             consistencyLabel: isPersonalMode ? '已就绪' : '检查中',
             consistencyTone: 'ok',
             avgLatencyMs: isPersonalMode ? '正常' : '—',
+            latencyLabel: '边缘直连',
+            latencyTone: 'ok',
             taskCount: isPersonalMode ? (state.database?.length || 0) : 0,
             activeAlerts: 0,
+            attentionItems: [],
             headline: isPersonalMode ? '个人工作台运行正常' : '正在同步运维状态…',
             summary: isPersonalMode
                 ? `当前版本 ${APP_BUILD_LABEL}，云端数据与本地索引已同步就绪。`
@@ -87,34 +100,67 @@ function computeOpsSummary(overview) {
     const tasks = Array.isArray(overview.tasks) ? overview.tasks : [];
     const events = Array.isArray(overview.events) ? overview.events : [];
 
-    const activeAlerts = events.filter((ev) => !ev.resolved_at).length;
-    const failingTasks = tasks.filter((t) => Number(t.consecutive_failures || 0) > 0 || t.heartbeatStale).length;
-    const isConsistent = ['consistent', 'ok'].includes(String(c.status || '').toLowerCase());
+    const cRaw = String(c.status || '').toLowerCase();
+    const isConsistent = cRaw === 'consistent' || cRaw === 'ok';
+    const consistencyLabel = isConsistent ? '一致' : (cRaw === 'warning' || cRaw === 'degraded' ? '需关注' : '异常');
+    const consistencyTone = isConsistent ? 'ok' : (cRaw === 'warning' || cRaw === 'degraded' ? 'warn' : 'err');
+
+    const attentionItems = [];
+    if (!isConsistent) {
+        attentionItems.push({
+            label: c.message || '三端 SHA、部署或 QA 尚未全部一致',
+            seg: 'sha',
+            cta: '核对 SHA',
+        });
+    }
+    const failingTasks = tasks.filter((t) => Number(t.consecutive_failures || 0) > 0 || t.heartbeatStale || t.nearTimeout);
+    for (const t of failingTasks) {
+        const reason = t.heartbeatStale ? '心跳延迟' : (t.nearTimeout ? '接近超时' : `连续失败 ${t.consecutive_failures} 次`);
+        attentionItems.push({
+            label: `${t.display_name || t.task_key} · ${reason}`,
+            seg: 'workers',
+            cta: '查看任务',
+        });
+    }
+    const unresolvedEvents = events.filter((ev) => !ev.resolved_at);
+    for (const ev of unresolvedEvents) {
+        attentionItems.push({
+            label: ev.title || '未恢复告警事件',
+            seg: 'backup',
+            cta: '查看事件',
+        });
+    }
 
     let score = 100;
     if (!isConsistent) score -= 12;
-    score -= Math.min(30, activeAlerts * 8 + failingTasks * 6);
+    score -= Math.min(35, unresolvedEvents.length * 8 + failingTasks.length * 6);
     score = Math.max(40, score);
 
     const latencies = tasks.map((t) => Number(t.last_duration_ms || 0)).filter((n) => n > 0);
-    const avgLatencyMs = latencies.length
+    const avgLatencyNum = latencies.length
         ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
         : 0;
+    const latencyLabel = avgLatencyNum > 2500 ? '耗时偏高' : (avgLatencyNum > 800 ? '运行正常' : '边缘直连');
+    const latencyTone = avgLatencyNum > 2500 ? 'warn' : 'ok';
 
-    const healthy = isConsistent && activeAlerts === 0 && failingTasks === 0;
+    const healthy = attentionItems.length === 0;
     return {
         score,
+        scoreDisplay: String(score),
         deltaLabel: healthy ? '健康' : `-${100 - score}`,
         deltaTone: healthy ? 'ok' : (score >= 80 ? 'warn' : 'err'),
-        consistencyLabel: isConsistent ? '一致' : (c.status || '异常'),
-        consistencyTone: isConsistent ? 'ok' : 'warn',
-        avgLatencyMs: avgLatencyMs ? `${avgLatencyMs} ms` : '正常',
+        consistencyLabel,
+        consistencyTone,
+        avgLatencyMs: avgLatencyNum ? `${avgLatencyNum} ms` : '正常',
+        latencyLabel,
+        latencyTone,
         taskCount: tasks.length,
-        activeAlerts,
-        headline: healthy ? '全部系统运行正常' : `发现 ${activeAlerts + failingTasks} 项待关注状态`,
+        activeAlerts: unresolvedEvents.length,
+        attentionItems,
+        headline: healthy ? '全部系统运行正常' : `发现 ${attentionItems.length} 项待关注状态`,
         summary: healthy
             ? 'Worker、Pages 前端与 D1 数据库运行态一致，定时任务与备份巡检均处于正常区间。'
-            : (c.message || '部分任务或版本一致性存在波动，建议展开下方详情核验。'),
+            : (c.message || '以下异常项需要关注，点击右侧可直接定位查看。'),
         runtimeSha: shortSha(r.gitSha),
         deploySha: shortSha(dep && dep.chillin_sha),
         qaSha: shortSha(qa && qa.chillin_sha),
@@ -124,6 +170,7 @@ function computeOpsSummary(overview) {
 export function renderOpsView() {
     const overview = webUi.opsOverview;
     const s = computeOpsSummary(overview);
+    const gauge = computeGaugeGeometry(s.score);
     const tasks = (overview && overview.tasks) || [];
     const runs = webUi.opsTaskRuns || [];
     const events = (overview && overview.events) || [];
@@ -166,7 +213,7 @@ export function renderOpsView() {
             ? events.slice(0, 8).map((ev) => `
                 <div class="web-list-row">
                     <span>${escapeHtml(ev.title || '运维事件')}</span>
-                    <span class="web-list-meta">${ev.resolved_at ? '已恢复' : escapeHtml(ev.severity || 'warn')} · ${escapeHtml(fmtTime(ev.last_seen_at))}</span>
+                    <span class="web-list-meta">${ev.resolved_at ? '已恢复' : escapeHtml(ev.severity || '需关注')} · ${escapeHtml(fmtTime(ev.last_seen_at))}</span>
                 </div>
             `).join('')
             : '<div class="web-list-row"><span>近期无异常聚合事件</span><span class="web-list-meta">正常</span></div>';
@@ -184,6 +231,15 @@ export function renderOpsView() {
             </div>
         `;
     }
+
+    const attentionHtml = s.attentionItems.length
+        ? `<div class="web-attention-list">${s.attentionItems.slice(0, 6).map((item) => `
+            <div class="web-attention-row">
+                <span>${escapeHtml(item.label)}</span>
+                <button type="button" class="web-attention-cta" data-attention-target="${escapeHtml(item.seg)}">${escapeHtml(item.cta)} →</button>
+            </div>
+        `).join('')}</div>`
+        : '';
 
     const syncTone = webUi.syncTone === 'error' ? 'error' : (webUi.syncTone === 'warn' ? 'warn' : 'ok');
 
@@ -234,7 +290,7 @@ export function renderOpsView() {
                 <div class="web-kpi-mid">
                     <div>
                         <div class="web-kpi-val">${escapeHtml(String(s.avgLatencyMs))}</div>
-                        <div class="web-delta-row"><span class="web-delta-pill ok">边缘直连</span></div>
+                        <div class="web-delta-row"><span class="web-delta-pill ${escapeHtml(s.latencyTone)}">${escapeHtml(s.latencyLabel)}</span></div>
                     </div>
                     <svg width="62" height="34" viewBox="0 0 62 34" fill="none" aria-hidden="true">
                         <path d="M2 26 L16 22 L26 24 L38 13 L49 16 L59 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -288,11 +344,11 @@ export function renderOpsView() {
                 <div class="web-gauge-wrap">
                     <svg width="248" height="130" viewBox="0 0 248 130" aria-hidden="true">
                         <path d="M 28 118 A 96 96 0 0 1 220 118" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="13" stroke-linecap="round"/>
-                        <path d="M 28 118 A 96 96 0 0 1 212 82" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round"/>
-                        <circle cx="212" cy="82" r="7" fill="#131315" stroke="#ffffff" stroke-width="3.5"/>
+                        <path d="M 28 118 A 96 96 0 0 1 ${gauge.x} ${gauge.y}" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round"/>
+                        <circle cx="${gauge.x}" cy="${gauge.y}" r="7" fill="#131315" stroke="#ffffff" stroke-width="3.5"/>
                     </svg>
                     <div class="web-gauge-center">
-                        <div class="web-gauge-score">${escapeHtml(String(s.score))} <span class="web-delta-pill ${escapeHtml(s.deltaTone)}">${escapeHtml(s.deltaLabel)}</span></div>
+                        <div class="web-gauge-score">${escapeHtml(s.scoreDisplay)} <span class="web-delta-pill ${escapeHtml(s.deltaTone)}">${escapeHtml(s.deltaLabel)}</span></div>
                         <div class="web-gauge-sub">of 100 points</div>
                     </div>
                 </div>
@@ -302,6 +358,7 @@ export function renderOpsView() {
                     <button type="button" class="web-hero-link" data-toggle-sha>${webUi.shaOpen ? '收起三端 SHA 详情 ↑' : '展开三端 SHA 详情 →'}</button>
                 </div>
             </div>
+            ${attentionHtml}
             <div class="web-disclosure ${webUi.shaOpen ? 'open' : ''}">
                 <div class="web-disclosure-inner">
                     <div class="web-sha-grid">
@@ -330,6 +387,18 @@ export function bindOpsViewHandlers(onRender) {
         });
     });
 
+    document.querySelectorAll('[data-attention-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const target = btn.getAttribute('data-attention-target');
+            if (target === 'sha') {
+                webUi.shaOpen = true;
+            } else if (target) {
+                webUi.opsSegment = target;
+            }
+            onRender('ops');
+        });
+    });
+
     document.querySelectorAll('[data-toggle-sha]').forEach((btn) => {
         btn.addEventListener('click', () => {
             webUi.shaOpen = !webUi.shaOpen;
@@ -337,8 +406,9 @@ export function bindOpsViewHandlers(onRender) {
         });
     });
 
-    document.getElementById('web-ops-refresh')?.addEventListener('click', () => {
-        fetchOpsOverview(() => onRender('ops'));
+    document.getElementById('web-ops-refresh')?.addEventListener('click', async () => {
+        await fetchOpsOverview(() => onRender('ops'));
+        showToast('已完成运维状态核验', 'ok');
     });
 
     const backupBtn = document.getElementById('web-ops-backup');
@@ -348,9 +418,11 @@ export function bindOpsViewHandlers(onRender) {
         try {
             await downloadBackupZip();
             backupBtn.textContent = '已下载 ✓';
+            showToast('全量备份 ZIP 已生成并开始下载', 'success');
             setTimeout(() => { backupBtn.textContent = '导出备份'; }, 1600);
         } catch {
             backupBtn.textContent = '导出失败';
+            showToast('备份导出失败，请稍后重试', 'error');
             setTimeout(() => { backupBtn.textContent = '导出备份'; }, 1600);
         } finally {
             backupBtn.disabled = false;

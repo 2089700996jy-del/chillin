@@ -40,6 +40,10 @@ function renderCurrentView(view = webUi.currentView) {
     const root = document.getElementById('web-content');
     if (!root) return;
 
+    document.querySelectorAll('[data-dock-view]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-dock-view') === view);
+    });
+
     if (view === 'ops') {
         setHtml(root, renderOpsView());
         bindOpsViewHandlers(renderCurrentView);
@@ -196,8 +200,9 @@ document.addEventListener('DOMContentLoaded', () => {
         onRefresh: () => renderCurrentView(),
         onAuthChange: updateAuthScreens,
         onSyncStatus: ({ message, tone }) => {
-            webUi.syncMessage = message || '已同步';
-            webUi.syncTone = tone || 'ok';
+            const cleanMsg = (message || '').trim();
+            webUi.syncMessage = cleanMsg || '已同步';
+            webUi.syncTone = cleanMsg ? (tone || 'ok') : 'ok';
             const badge = document.getElementById('web-sync-badge');
             if (!badge) return;
             const dot = badge.querySelector('.web-live-dot');
