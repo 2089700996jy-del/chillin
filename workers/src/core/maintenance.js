@@ -56,7 +56,9 @@ export function resolveMaintenanceSchedule(env, overrides = null) {
                     }
                 }
             }
-        } catch { /* 忽略格式错误配置，回落默认周期 */ }
+        } catch (err) {
+            console.warn('[maintenance] invalid OPS_MAINTENANCE_SCHEDULE_JSON, fallback to default:', err && err.message);
+        }
     }
     if (overrides && typeof overrides === 'object') {
         for (const [k, v] of Object.entries(overrides)) {

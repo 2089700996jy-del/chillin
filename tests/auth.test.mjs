@@ -298,7 +298,7 @@ integration('Auth - 旧的 5 万次哈希在登录成功后就地升级到当前
 
 test('Auth - 推送订阅上传失败不再静默成功', async () => {
     const fs = await import('node:fs');
-    const src = fs.readFileSync(new URL('../public/js/auth.js', import.meta.url), 'utf8');
+    const src = fs.readFileSync(new URL('../public/js/account-security.js', import.meta.url), 'utf8');
 
     const uploadBody = /async function sendSubscriptionToServer\(subscription\) \{([\s\S]*?)\n\}/.exec(src);
     assert.ok(uploadBody, '必须保留独立的订阅上传函数');
@@ -355,7 +355,7 @@ test('Auth ClawBot - 扫码等待中切后台暂停定时器，切回前台未�
         stopBotClawPolling,
         _setBotClawTestState,
         _getBotClawTestState
-    } = await import('../public/js/auth.js');
+    } = await import('../public/js/bot-claw-ui.js');
 
     // 1. 初始化等待扫码状态：有效期 60 秒
     _setBotClawTestState({

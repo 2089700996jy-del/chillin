@@ -92,7 +92,7 @@ test('Architecture - frontend modules have valid imports and no undeclared funct
 
 test('Architecture - reader/upload/prompts/agent-goals 走路由级动态 import，首屏不静态引入', async () => {
     const app = await fs.readFile(path.join(root, 'public', 'app.js'), 'utf8');
-    for (const name of ['reader', 'upload', 'prompts', 'agent-goals']) {
+    for (const name of ['reader', 'upload', 'prompts', 'agent-goals', 'account-security']) {
         assert.doesNotMatch(
             app,
             new RegExp("from ['\"]\\./js/" + name + "\\.js['\"]"),
@@ -104,7 +104,7 @@ test('Architecture - reader/upload/prompts/agent-goals 走路由级动态 import
 
     const loader = await fs.readFile(path.join(root, 'public', 'js', 'feature-loader.js'), 'utf8');
     assert.match(loader, /from\s+['"]\.\/version\.js['"]/, 'feature-loader 必须引入 version.js 获取版本号');
-    for (const name of ['reader', 'upload', 'prompts', 'agent-goals']) {
+    for (const name of ['reader', 'upload', 'prompts', 'agent-goals', 'account-security']) {
         assert.ok(
             loader.includes("import(`./" + name + ".js${versionQuery}`)") || loader.includes("import('./" + name + ".js')"),
             'feature-loader 缺少 ' + name + ' 的动态 import'
@@ -127,8 +127,9 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
     const gzipSize = async (p) => zlib.gzipSync(await fs.readFile(p)).length;
 
     const BUDGET = {
-        jsTotalGzip: 265 * 1024,   // 265 KB 预算（含双端 views/ 与 sync-engine/reader-core 拆分后的模块边界开销）
-        cssTotalGzip: 58 * 1024    // 58 KB
+        jsTotalGzip: 265 * 1024,          // 265 KB 预算（含双端 views/ 与 sync-engine/reader-core/account-security 拆分）
+        firstScreenCssGzip: 45 * 1024,    // 首屏 public/style.css 严格守住 45 KB gzip 上限
+        cssTotalGzip: 62 * 1024           // 全量 PWA CSS（含 5 个按需懒加载样式表，多流 gzip 字典开销）
     };
 
     const jsFiles = [];
@@ -146,6 +147,7 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
     const sizes = await Promise.all(jsFiles.map(async (p) => ({ p, g: await gzipSize(p) })));
     const pwaDir = path.join(root, 'public', 'web') + path.sep;
     const jsTotal = sizes.reduce((sum, x) => sum + x.g, 0);
+    const firstScreenCss = await gzipSize(path.join(root, 'public', 'style.css'));
     const pwaCssTotal = (await Promise.all(cssFiles.filter((p) => !p.startsWith(pwaDir)).map((p) => gzipSize(p)))).reduce((sum, n) => sum + n, 0);
     const webCssTotal = (await Promise.all(cssFiles.filter((p) => p.startsWith(pwaDir)).map((p) => gzipSize(p)))).reduce((sum, n) => sum + n, 0);
     const kb = (n) => (n / 1024).toFixed(1) + ' KB';
@@ -153,6 +155,10 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
     assert.ok(
         jsTotal <= BUDGET.jsTotalGzip,
         `JS 合计 ${kb(jsTotal)} 越过预算 ${kb(BUDGET.jsTotalGzip)}——新体积请先确认值得，再同步上调预算`
+    );
+    assert.ok(
+        firstScreenCss <= BUDGET.firstScreenCssGzip,
+        `首屏 style.css ${kb(firstScreenCss)} 越过预算 ${kb(BUDGET.firstScreenCssGzip)}`
     );
     assert.ok(
         pwaCssTotal <= BUDGET.cssTotalGzip,

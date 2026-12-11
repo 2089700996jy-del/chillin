@@ -15,8 +15,10 @@ const versionQuery = APP_VERSION ? `?v=${encodeURIComponent(APP_VERSION)}` : '';
 
 const FEATURE_STYLES = {
     reader: `/css/reader.css${versionQuery}`,
+    prompts: `/css/prompts.css${versionQuery}`,
     'agent-goals': `/css/agent-goals.css${versionQuery}`,
     ops: `/css/ops.css${versionQuery}`,
+    'account-security': `/css/account-security.css${versionQuery}`,
 };
 
 const loadedStyles = new Set();
@@ -64,6 +66,7 @@ const LOADERS = {
     upload: () => import(`./upload.js${versionQuery}`).then((m) => m.initUpload),
     'agent-goals': () => import(`./agent-goals.js${versionQuery}`).then((m) => m.initAgentGoals),
     ops: () => import(`./ops.js${versionQuery}`).then((m) => m.initOps),
+    'account-security': () => import(`./account-security.js${versionQuery}`).then((m) => m.initAccountSecurity),
 };
 
 const pending = new Map();

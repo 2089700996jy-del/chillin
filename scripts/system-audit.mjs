@@ -272,15 +272,20 @@ function auditSqlMigrationIntegrity() {
     for (const file of workerFiles) {
         const rel = path.relative(root, file).replace(/\\/g, '/');
         const code = fs.readFileSync(file, 'utf8');
+        // 剥离单行/块级注释与 JS import/export ... from 语句（保持行数不变）
+        const sanitized = code
+            .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+            .replace(/\/\/[^\n]*/g, (m) => ' '.repeat(m.length))
+            .replace(/\b(?:import|export)\b[^;\n]*\bfrom\s+['"][^'"]+['"]/g, (m) => m.replace(/[^\n]/g, ' '));
 
         // 匹配 FROM table, INTO table, UPDATE table
         const sqlTableRegex = /\b(?:FROM|INTO|UPDATE)\s+([a-zA-Z0-9_]+)\b/gi;
         let m;
-        while ((m = sqlTableRegex.exec(code)) !== null) {
+        while ((m = sqlTableRegex.exec(sanitized)) !== null) {
             const tbl = m[1].toLowerCase();
             if (sqlKeywords.has(tbl) || /^\d+$/.test(tbl)) continue;
 
-            const line = code.slice(0, m.index).split('\n').length;
+            const line = sanitized.slice(0, m.index).split('\n').length;
             const fnName = getEnclosingFunction(code, m.index);
 
             if (!schemaTables.has(tbl)) {
@@ -345,4 +350,7 @@ if (totalWarns === 0) {
     console.log(`\n${colors.green}✔ 静态契约与数据表引用整体健康，无阻断性静态断层。${colors.reset}\n`);
 } else {
     console.log(`\n${colors.yellow}ℹ 发现 ${totalWarns} 处可优化隐患，建议对照上方定位逐一收敛。${colors.reset}\n`);
+    if (process.argv.includes('--strict')) {
+        process.exitCode = 1;
+    }
 }

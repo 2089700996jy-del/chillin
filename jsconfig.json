@@ -9,12 +9,25 @@
     "noEmit": true,
     "strict": false,
     "noImplicitAny": false,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "maxNodeModuleJsDepth": 0
   },
+  "exclude": ["node_modules"],
   "include": [
+    "types/globals.d.ts",
     "public/js/state.js",
     "public/js/reader-core.js",
+    "public/js/trusted-types.js",
+    "public/js/actions.js",
+    "public/js/version.js",
+    "public/js/config.js",
+    "public/js/utils.js",
+    "workers/src/core/audit.js",
+    "workers/src/core/auth.js",
+    "workers/src/core/security.js",
     "workers/src/garden/garden-shared.js",
-    "workers/src/ops/ops-tasks.js"
+    "workers/src/ops/ops-tasks.js",
+    "workers/src/ai/llm.js",
+    "workers/src/bot/bot-memory.js"
   ]
 }

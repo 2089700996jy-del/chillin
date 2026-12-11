@@ -486,7 +486,9 @@ export async function handleClipBookmark(request, env, deps = {}) {
         if (summary && String(summary).trim()) {
             noteBody = `> 来源：[${displayTitle}](${finalUrl})\n\n${String(summary).trim()}`;
         }
-    } catch { /* LLM 未配置或失败时保留干净原文摘要兜底 */ }
+    } catch (err) {
+        console.warn('[bookmarks] clip LLM summary fallback to raw excerpt:', err && err.message);
+    }
 
     return jsonResponse({
         ok: true,

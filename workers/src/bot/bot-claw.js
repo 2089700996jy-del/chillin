@@ -79,7 +79,9 @@ async function releasePollLock(db, lock) {
     try {
         await db.prepare('DELETE FROM ops_task_state WHERE task_key = ?1 AND last_run_at = ?2')
             .bind(lock.taskKey, lock.expiresIso).run();
-    } catch { /* ignore */ }
+    } catch (err) {
+        console.warn('[bot-claw] 释放轮询锁失败:', err && err.message);
+    }
 }
 /** 等一会儿再拉；单测可把退避压到几毫秒 */
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -319,7 +321,7 @@ export async function drainClawInbox(env, db, account, userId, fetchImpl = fetch
     const currentTask = (async () => {
         const prev = userDrainingQueues.get(userId);
         if (prev) {
-            try { await prev; } catch (_) { /* 吞掉前序任务的异常，保证后续任务继续消费 */ }
+            try { await prev; } catch (_) { /* audit-ignore: intentional-fallback 吞掉前序任务的异常，保证后续任务继续消费 */ }
         }
         return await drainClawInboxLoop(env, db, account, userId, fetchImpl);
     })();
@@ -342,7 +344,9 @@ async function drainClawInboxLoop(env, db, account, userId, fetchImpl) {
             "UPDATE bot_claw_inbox SET status = 'pending', updated_at = datetime('now', '+8 hours') "
             + "WHERE user_id = ?1 AND status = 'processing' AND updated_at < datetime('now', '+8 hours', '-60 seconds')"
         ).bind(userId).run();
-    } catch (_) { /* ignore */ }
+    } catch (err) {
+        console.warn('[bot-claw] 恢复超时收件箱租约失败:', err && err.message);
+    }
 
     const boundAt = Number(account.bound_at_ms) || 0;
 

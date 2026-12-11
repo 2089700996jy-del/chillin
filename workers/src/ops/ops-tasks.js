@@ -274,7 +274,7 @@ export async function checkDataConsistency(db, nowMs = Date.now()) {
             const cnt = Number((row && row.cnt) || 0);
             if (cnt > 0) issues.push({ key, count: cnt });
         } catch {
-            // 兼容裁剪测试库缺表场景
+            /* audit-ignore: intentional-fallback 兼容裁剪测试库缺表场景 */
         }
     }
 
@@ -294,7 +294,9 @@ export async function checkDataConsistency(db, nowMs = Date.now()) {
             await db.prepare(
                 "UPDATE ops_events SET resolved_at = ?1 WHERE source = 'consistency' AND fingerprint = 'consistency:daily-scan' AND resolved_at IS NULL"
             ).bind(nowIso).run();
-        } catch { /* ignore */ }
+        } catch (err) {
+            console.warn('[ops] resolve consistency event failed:', err && err.message);
+        }
     }
     return { ok: issues.length === 0, issues };
 }

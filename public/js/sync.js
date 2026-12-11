@@ -19,6 +19,7 @@ import {
     refresh,
 } from './auth.js';
 import { setHtml } from './trusted-types.js';
+import { actions } from './actions.js';
 import { idbSet, idbGetBatch, migrateFromLocalStorage } from './db.js';
 
 import {

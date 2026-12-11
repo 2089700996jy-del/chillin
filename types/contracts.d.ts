@@ -15,6 +15,7 @@ export interface WeeklyItem {
     cover?: string | null;
     weeklyData?: Record<string, any> | null;
     content?: string | null;
+    tags?: string | string[];
     annotations?: Array<Record<string, any>>;
     created_at?: string | null;
     updated_at?: string | null;
@@ -28,6 +29,7 @@ export interface NoteItem {
     content: string;
     date?: string;
     source_url?: string;
+    tags?: string | string[];
     annotations?: Array<Record<string, any>>;
     updated_at?: string | null;
     is_deleted?: boolean;

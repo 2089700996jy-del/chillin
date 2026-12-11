@@ -512,6 +512,8 @@ export function initAppTheme() {
  * iOS Safari 与移动端 PWA 经常不触发 beforeunload，因此统一监听
  * visibilitychange (hidden) 与 pagehide，在编辑态有未保存改动时立刻同步落盘本地草稿，
  * 不覆盖正式记录，重进后走既有草稿恢复提示。
+ *
+ * @param {{ viewId?: string, hasUnsavedChanges?: () => boolean, saveDraft?: () => void, doc?: Document | null, win?: (Window & typeof globalThis) | null }} [opts]
  */
 export function bindDraftLifecycleFlush({
     viewId,

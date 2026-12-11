@@ -14,7 +14,7 @@ export const compressImage = (file, maxWidth = 1600, maxHeight = 1600, quality =
             if (!cleanedUp) {
                 cleanedUp = true;
                 if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-                    try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+                    try { URL.revokeObjectURL(objectUrl); } catch (_) { /* audit-ignore: intentional-fallback */ }
                 }
             }
         };
@@ -74,7 +74,7 @@ export const compressImage = (file, maxWidth = 1600, maxHeight = 1600, quality =
                 objectUrl = URL.createObjectURL(file);
                 img.src = objectUrl;
                 return;
-            } catch (_) {}
+            } catch (_) { /* audit-ignore: intentional-fallback */ }
         }
 
         const reader = new FileReader();
@@ -187,7 +187,7 @@ export async function uploadSingleImage(file, { targetInput = null, mode = 'valu
 
     const cleanupTempPreview = () => {
         if (tempPreviewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-            try { URL.revokeObjectURL(tempPreviewUrl); } catch (_) {}
+            try { URL.revokeObjectURL(tempPreviewUrl); } catch (_) { /* audit-ignore: intentional-fallback */ }
             tempPreviewUrl = null;
         }
     };

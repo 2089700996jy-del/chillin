@@ -17,11 +17,45 @@ jobs:
   quality-gate:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      should_deploy: ${{ steps.changes.outputs.should_deploy }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # CI 只跑当前提交的构建与测试，不需要完整历史——浅克隆省下绝大部分 checkout 时间。
-          fetch-depth: 1
+          # 拉取提交历史以便精确判断本次 push 是否涉及运行时代码变更
+          fetch-depth: 0
+
+      - name: Detect runtime changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before || '' }}
+          EVENT_SHA: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "Manual workflow_dispatch: deploy enabled."
+            exit 0
+          fi
+          if [ "$EVENT_NAME" != "push" ] || [ -z "$EVENT_BEFORE" ] || [ "$EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$EVENT_BEFORE" "$EVENT_SHA" 2>/dev/null || true)
+          if [ -z "$CHANGED" ]; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Changed files:"
+          echo "$CHANGED"
+          NON_RUNTIME_RE='^(docs/|\.agents/|AGENTS\.md$|README\.md$|CHANGELOG\.md$|types/|jsconfig\.json$|tests/|\.gitignore$)'
+          if echo "$CHANGED" | grep -Evq "$NON_RUNTIME_RE"; then
+            echo "should_deploy=true" >> "$GITHUB_OUTPUT"
+            echo "Runtime files changed: deploy enabled."
+          else
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            echo "Docs/rules/types/tests-only change: skipping Worker deploy & cross-repo QA."
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -31,6 +65,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Static typecheck (jsconfig.json)
+        run: npm run typecheck
+
+      - name: System static audit (0 WARN gate)
+        run: npm run audit:system -- --strict
 
       - name: Unit + integration tests (must be 0 failures)
         run: npm test
@@ -51,7 +91,7 @@ jobs:
   deploy-worker:
     name: Deploy Worker
     needs: quality-gate
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.quality-gate.outputs.should_deploy == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -104,7 +144,7 @@ jobs:
   report-deploy-ops:
     name: Report Deploy to Ops
     needs: [quality-gate, deploy-worker]
-    if: always() && needs.quality-gate.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.deploy-worker.result == 'success' || needs.deploy-worker.result == 'failure')
+    if: always() && needs.quality-gate.result == 'success' && needs.quality-gate.outputs.should_deploy == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (needs.deploy-worker.result == 'success' || needs.deploy-worker.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -147,7 +187,7 @@ jobs:
   notify-qa:
     name: Dispatch Cross-Repo QA
     needs: [quality-gate, deploy-worker]
-    if: needs.quality-gate.result == 'success' && needs.deploy-worker.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: needs.quality-gate.result == 'success' && needs.quality-gate.outputs.should_deploy == 'true' && needs.deploy-worker.result == 'success' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

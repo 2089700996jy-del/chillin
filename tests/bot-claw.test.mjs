@@ -2408,7 +2408,8 @@ integration('Bot - 读取服务返回 Microlink 形状的 JSON 也出卡片，�
 
 test('ClawBot - 应用内二维码绑定/解绑卡片接齐四个端点，关闭弹层会停轮询', () => {
     const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-    const auth = fs.readFileSync(new URL('../public/js/auth.js', import.meta.url), 'utf8');
+    const auth = fs.readFileSync(new URL('../public/js/auth.js', import.meta.url), 'utf8')
+        + '\n' + fs.readFileSync(new URL('../public/js/account-security.js', import.meta.url), 'utf8');
     const botClawUi = fs.readFileSync(new URL('../public/js/bot-claw-ui.js', import.meta.url), 'utf8');
     const api = fs.readFileSync(new URL('../workers/api.js', import.meta.url), 'utf8');
     const maintenance = fs.readFileSync(new URL('../workers/src/core/maintenance.js', import.meta.url), 'utf8');

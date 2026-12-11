@@ -413,7 +413,9 @@ export function initReader() {
                         await rdbDelete('books', book.id);
                         const chs = (await rdbGetAll('chapters')).filter((c) => c.bookId === book.id);
                         for (const c of chs) await rdbDelete('chapters', c.id);
-                    } catch (_) { }
+                    } catch (cleanErr) {
+                        console.warn('[reader] cleanup deleted local book failed', cleanErr);
+                    }
                     continue;
                 }
                 // 补传失败（多半是离线/超时）：本轮停止、书留在下次再试
