@@ -592,4 +592,31 @@ export function initEvergreenTopics() {
             showToast(`已为你填入 #${topicName}，开始记录吧`, 'ok');
         }, 150);
     });
+
+    // 8. 专栏货架折叠收纳状态（默认清爽收起并持久化偏好）
+    const EVERGREEN_COLLAPSE_KEY = 'chillin_feeds_evergreen_collapsed';
+    const shelvesSection = document.getElementById('evergreen-shelves-section');
+    const toggleBtn = document.getElementById('btn-toggle-evergreen');
+    if (shelvesSection && toggleBtn) {
+        let collapsed = true;
+        try {
+            const saved = localStorage.getItem(EVERGREEN_COLLAPSE_KEY);
+            collapsed = saved === null ? true : saved === '1';
+        } catch (_) {
+            /* audit-ignore: intentional-fallback */
+        }
+        shelvesSection.classList.toggle('is-collapsed', collapsed);
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+
+        toggleBtn.addEventListener('click', () => {
+            const next = !shelvesSection.classList.contains('is-collapsed');
+            shelvesSection.classList.toggle('is-collapsed', next);
+            toggleBtn.setAttribute('aria-expanded', next ? 'false' : 'true');
+            try {
+                localStorage.setItem(EVERGREEN_COLLAPSE_KEY, next ? '1' : '0');
+            } catch (_) {
+                /* audit-ignore: intentional-fallback */
+            }
+        });
+    }
 }

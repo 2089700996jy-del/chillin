@@ -63,6 +63,25 @@ export const MOODS = [
 
 let currentSparkIndex = 0;
 let currentSerendipityShuffleOffset = 0;
+const MEMORY_COLLAPSE_KEY = 'chillin_home_memory_collapsed';
+
+function isMemoryCollapsed() {
+    try {
+        const v = localStorage.getItem(MEMORY_COLLAPSE_KEY);
+        return v === null ? true : v === '1';
+    } catch (_) {
+        /* audit-ignore: intentional-fallback */
+        return true;
+    }
+}
+
+function setMemoryCollapsed(collapsed) {
+    try {
+        localStorage.setItem(MEMORY_COLLAPSE_KEY, collapsed ? '1' : '0');
+    } catch (_) {
+        /* audit-ignore: intentional-fallback */
+    }
+}
 
 // 每日凌晨 04:00 换日（夜猫子友好：凌晨 00:00 ~ 03:59 依然归属前一日心绪与偶想周期）
 export const DAY_ROLLOVER_OFFSET_MS = 4 * 60 * 60 * 1000;
@@ -358,13 +377,17 @@ export function renderSerendipityCard() {
         quoteHtml = `“${escapeHtml(snippet)}”`;
     }
 
+    const collapsed = isMemoryCollapsed();
+    cardEl.classList.toggle('is-collapsed', collapsed);
+
     setHtml(cardEl, `
         <div class="k-memory-card-inner">
             <div class="k-memory-top">
-                <div class="k-memory-badge">
+                <button type="button" class="k-memory-badge k-memory-toggle-trigger" id="btn-toggle-serendipity" aria-expanded="${collapsed ? 'false' : 'true'}" title="${collapsed ? '展开时光留痕' : '收起时光留痕'}">
                     <span class="k-memory-dot" aria-hidden="true"></span>
-                    <span class="k-memory-label">${escapeHtml(badgeLabel)}</span>
-                </div>
+                    <span class="k-memory-label">时光留痕 · ${escapeHtml(badgeLabel)}</span>
+                    <svg class="k-disclosure-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
                 <button type="button" class="k-memory-shuffle-btn" id="btn-shuffle-serendipity" title="偶遇下一条" aria-label="偶遇下一条">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
@@ -394,6 +417,13 @@ export function renderSerendipityCard() {
             </div>
         </div>
     `);
+
+    document.getElementById('btn-toggle-serendipity')?.addEventListener('click', () => {
+        const next = !cardEl.classList.contains('is-collapsed');
+        cardEl.classList.toggle('is-collapsed', next);
+        setMemoryCollapsed(next);
+        document.getElementById('btn-toggle-serendipity')?.setAttribute('aria-expanded', next ? 'false' : 'true');
+    });
 
     document.getElementById('btn-shuffle-serendipity')?.addEventListener('click', () => {
         currentSerendipityShuffleOffset++;

@@ -745,15 +745,21 @@ body.eyecare-reader-body #btn-back {
 }
 .view-section { 
   display: none; 
-  animation: viewSnapIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards; 
+  animation: viewSnapIn 0.22s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)) forwards; 
 }
 .view-section.active { 
   display: block; 
 }
 
 @keyframes viewSnapIn {
-  from { transform: translateY(4px); }
-  to { transform: translateY(0); }
+  from { opacity: 0.78; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-section {
+    animation: none !important;
+  }
 }
 
 /* ========================================== */
@@ -6303,7 +6309,7 @@ body.dark-reader-body .list-load-more {
   box-shadow: 0 20px 48px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.06);
   transform: scale(0.94);
   opacity: 0;
-  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
+  transition: transform 0.24s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), opacity 0.2s ease;
   cursor: default;
   box-sizing: border-box;
 }
@@ -8615,6 +8621,79 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
 
 
 /* ========================================== */
+/* ==================== 首页/随手记低频区块折叠收纳 & 手机触控精修 ==================== */
+.k-memory-toggle-trigger,
+.k-shelves-toggle-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.k-disclosure-chevron {
+  color: var(--text-color-light, #8e8e93);
+  transition: transform 0.22s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1));
+  flex-shrink: 0;
+  transform: rotate(180deg);
+}
+
+.k-memory-card.is-collapsed .k-disclosure-chevron,
+.k-evergreen-shelves-section.is-collapsed .k-disclosure-chevron {
+  transform: rotate(0deg);
+}
+
+.k-memory-card.is-collapsed .k-memory-card-inner {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.k-memory-card.is-collapsed .k-memory-top {
+  margin-bottom: 0;
+}
+
+.k-memory-card.is-collapsed .k-memory-body,
+.k-memory-card.is-collapsed .k-memory-footer,
+.k-memory-card.is-collapsed .k-memory-shuffle-btn,
+.k-memory-card.is-collapsed .k-memory-reflection-composer {
+  display: none !important;
+}
+
+.k-evergreen-shelves-section.is-collapsed {
+  margin-bottom: 12px;
+}
+
+.k-evergreen-shelves-section.is-collapsed .k-shelves-header {
+  margin-bottom: 0;
+}
+
+.k-evergreen-shelves-section.is-collapsed .k-shelves-scroll {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  #view-home .page-header {
+    margin-bottom: 22px;
+  }
+
+  .k-memory-toggle-trigger,
+  .k-shelves-toggle-btn {
+    min-height: 36px;
+  }
+
+  .note-paper-actions button,
+  .feed-composer-actions button,
+  .editor-header-row button {
+    min-height: 40px;
+  }
+}
+
 /* Desktop-only Web Ops Console (不影响移动端) */
 /* ========================================== */
 @media (max-width: 768px) {

@@ -390,8 +390,9 @@ body.in-reader-book .reader-main {
   font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
+  min-height: 36px;
   padding: 6px 14px;
-  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.15s ease, background 0.15s ease;
+  transition: transform 0.16s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), opacity 0.15s ease, background 0.15s ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -690,7 +691,17 @@ body.eyecare-reader-body .sidebar-header {
     z-index: var(--z-nav);
     width: 280px;
     border-radius: 0;
-    box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15);
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    box-shadow: 4px 0 28px rgba(0, 0, 0, 0.14);
+    transition: margin-left 0.28s var(--ease-spring, cubic-bezier(0.22, 1, 0.36, 1)), opacity 0.2s ease;
+  }
+  .dark-reader .reader-sidebar {
+    background: rgba(26, 29, 36, 0.92);
+  }
+  body.eyecare-reader-body .reader-sidebar {
+    background: rgba(240, 246, 235, 0.92);
   }
   .reader-sidebar.hidden {
     margin-left: -290px;
