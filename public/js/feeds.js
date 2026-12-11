@@ -1,5 +1,5 @@
 /** Quick feeds (随手记) stream, link enrich, heatmap. */
-import { escapeHtml, getEast8Time, skeletonListHtml, isSyncingNow, confirmDialog, showToast, mountDateFilter, filterItemsByYearMonth, getMonthGroupKey, groupItemsByMonth, decodeCssEscapedId } from './utils.js';
+import { escapeHtml, getEast8Time, skeletonListHtml, isSyncingNow, confirmDialog, showToast, mountDateFilter, filterItemsByYearMonth, decodeCssEscapedId } from './utils.js';
 import { state } from './state.js';
 import { actions } from './actions.js';
 import {
@@ -58,13 +58,11 @@ function extractUrlFromText(text) {
     return { raw, normalized };
 }
 
-// 分页渲染：首屏 100 条，滚到底自动续载下一批（不再硬截断）。
+// 分页渲染：首屏 25 条，滚到底自动续载下一批（不再硬截断）。
 // 兜底：没有 IntersectionObserver 的浏览器仍渲染「加载更多」按钮，可以手动点。
-const FEEDS_PAGE_SIZE = 100;
+const FEEDS_PAGE_SIZE = 25;
 let feedsVisibleCount = FEEDS_PAGE_SIZE;
 let loadMoreObserver = null;
-const expandedFeedMonths = new Set();
-const collapsedFeedMonths = new Set();
 
 const feedsFilter = mountDateFilter(document.getElementById('feeds-date-filter'), {
     getDate: (feed) => feed && feed.created_at,
@@ -95,7 +93,7 @@ function observeLoadMore(el) {
     el.classList.add('list-load-more--auto');
     loadMoreObserver = new IntersectionObserver((entries) => {
         if (entries.some((entry) => entry.isIntersecting)) loadMoreFeeds();
-    }, { rootMargin: '600px 0px' });
+    }, { rootMargin: '240px 0px' });
     loadMoreObserver.observe(el);
 }
 
@@ -122,14 +120,7 @@ function ensureFeedRendered(selector) {
     const filtered = getFilteredFeeds();
     const index = filtered.findIndex((feed) => String(feed.id) === targetId);
     if (index === -1) return false;
-    const monthKey = getMonthGroupKey(target.created_at).key;
-    let monthExpanded = false;
-    if (monthKey && (!expandedFeedMonths.has(monthKey) || collapsedFeedMonths.has(monthKey))) {
-        expandedFeedMonths.add(monthKey);
-        collapsedFeedMonths.delete(monthKey);
-        monthExpanded = true;
-    }
-    if (!filterChanged && !monthExpanded && index < feedsVisibleCount) return false;
+    if (!filterChanged && index < feedsVisibleCount) return false;
     if (index >= feedsVisibleCount) {
         feedsVisibleCount = Math.ceil((index + 1) / FEEDS_PAGE_SIZE) * FEEDS_PAGE_SIZE;
     }
@@ -291,46 +282,7 @@ function renderFeeds() {
         `;
     };
 
-    const groups = groupItemsByMonth(displayFeeds, (feed) => feed && feed.created_at, {
-        minLatestItems: 5,
-        forceExpandAll: Boolean(feedsFilter?.isActive()),
-        expandedSet: expandedFeedMonths,
-        collapsedSet: collapsedFeedMonths,
-    });
-
-    if (groups.length >= 2) {
-        setHtml(container, groups.map((group) => `
-            <section class="month-group${group.expanded ? '' : ' is-collapsed'}" data-month-key="${escapeHtml(group.key)}">
-                <button type="button" class="month-group__header" data-month-toggle="${escapeHtml(group.key)}" aria-expanded="${group.expanded ? 'true' : 'false'}">
-                    <span class="month-group__title">${escapeHtml(group.label)}</span>
-                    <span class="month-group__count">${group.items.length} 条</span>
-                    <svg class="k-disclosure-chevron month-group__chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                </button>
-                <div class="month-group__items month-group__items--feeds">
-                    ${group.items.map(renderFeedCardHtml).join('')}
-                </div>
-            </section>
-        `).join(''));
-        container.querySelectorAll('.month-group__header[data-month-toggle]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const key = btn.getAttribute('data-month-toggle');
-                const section = btn.closest('.month-group');
-                if (!section || !key) return;
-                const willCollapse = !section.classList.contains('is-collapsed');
-                section.classList.toggle('is-collapsed', willCollapse);
-                btn.setAttribute('aria-expanded', willCollapse ? 'false' : 'true');
-                if (willCollapse) {
-                    collapsedFeedMonths.add(key);
-                    expandedFeedMonths.delete(key);
-                } else {
-                    expandedFeedMonths.add(key);
-                    collapsedFeedMonths.delete(key);
-                }
-            });
-        });
-    } else {
-        setHtml(container, displayFeeds.map(renderFeedCardHtml).join(''));
-    }
+    setHtml(container, displayFeeds.map(renderFeedCardHtml).join(''));
 
     if (totalFeeds > displayFeeds.length) {
         const more = document.createElement('button');

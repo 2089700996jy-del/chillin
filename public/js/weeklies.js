@@ -16,8 +16,6 @@ import {
     showToast,
     mountDateFilter,
     filterItemsByYearMonth,
-    getMonthGroupKey,
-    groupItemsByMonth,
     decodeCssEscapedId,
     generateUniqueId,
     bindDraftLifecycleFlush,
@@ -62,14 +60,12 @@ export function initWeeklies() {
 
     let currentWeeklyAnnotations = [];
 
-    // 周记画廊也按批渲染：首屏 60 条，滚到底自动续载；筛选切换时从头开始。
-    const WEEKLY_PAGE_SIZE = 60;
+    // 周记画廊按轻量批次渲染：首屏 12 篇，滚到底自动续载；筛选切换时从头开始。
+    const WEEKLY_PAGE_SIZE = 12;
     const WEEKLY_LAYOUT_KEY = 'chillin_weekly_layout';
     let weeklyVisibleCount = WEEKLY_PAGE_SIZE;
     let weeklyCategoryFilter = 'all';
     let weeklyLoadMoreObserver = null;
-    const expandedWeeklyMonths = new Set();
-    const collapsedWeeklyMonths = new Set();
 
     const getWeeklyLayout = () => {
         try {
@@ -112,7 +108,7 @@ export function initWeeklies() {
         el.classList.add('list-load-more--auto');
         weeklyLoadMoreObserver = new IntersectionObserver((entries) => {
             if (entries.some((entry) => entry.isIntersecting)) loadMoreWeeklies();
-        }, { rootMargin: '600px 0px' });
+        }, { rootMargin: '240px 0px' });
         weeklyLoadMoreObserver.observe(el);
     };
 
@@ -204,58 +200,10 @@ export function initWeeklies() {
         };
 
         let rendered = 0;
-        const groups = groupItemsByMonth(sortedDB, (item) => item && item.date, {
-            minLatestItems: 5,
-            forceExpandAll: Boolean(weeklyFilter?.isActive()),
-            expandedSet: expandedWeeklyMonths,
-            collapsedSet: collapsedWeeklyMonths,
+        sortedDB.forEach((item) => {
+            galleryContainer.appendChild(buildWeeklyCard(item));
+            rendered += 1;
         });
-
-        if (groups.length >= 2) {
-            groups.forEach((group) => {
-                const section = document.createElement('section');
-                section.className = 'month-group' + (group.expanded ? '' : ' is-collapsed');
-                section.dataset.monthKey = group.key;
-
-                const headerBtn = document.createElement('button');
-                headerBtn.type = 'button';
-                headerBtn.className = 'month-group__header';
-                headerBtn.setAttribute('aria-expanded', group.expanded ? 'true' : 'false');
-                setHtml(headerBtn, `
-                    <span class="month-group__title">${escapeHtml(group.label)}</span>
-                    <span class="month-group__count">${group.items.length} 篇</span>
-                    <svg class="k-disclosure-chevron month-group__chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-                `);
-                headerBtn.addEventListener('click', () => {
-                    const willCollapse = !section.classList.contains('is-collapsed');
-                    section.classList.toggle('is-collapsed', willCollapse);
-                    headerBtn.setAttribute('aria-expanded', willCollapse ? 'false' : 'true');
-                    if (willCollapse) {
-                        collapsedWeeklyMonths.add(group.key);
-                        expandedWeeklyMonths.delete(group.key);
-                    } else {
-                        expandedWeeklyMonths.add(group.key);
-                        collapsedWeeklyMonths.delete(group.key);
-                    }
-                });
-
-                const itemsWrap = document.createElement('div');
-                itemsWrap.className = 'month-group__items month-group__items--gallery';
-                group.items.forEach((item) => {
-                    itemsWrap.appendChild(buildWeeklyCard(item));
-                    rendered += 1;
-                });
-
-                section.appendChild(headerBtn);
-                section.appendChild(itemsWrap);
-                galleryContainer.appendChild(section);
-            });
-        } else {
-            sortedDB.forEach(item => {
-                galleryContainer.appendChild(buildWeeklyCard(item));
-                rendered += 1;
-            });
-        }
         if (rendered === 0) {
             if (isSyncingNow()) {
                 setHtml(galleryContainer, skeletonListHtml(3));
@@ -895,12 +843,6 @@ export function initWeeklies() {
         if (index < 0) return false;
         if (index >= weeklyVisibleCount) {
             weeklyVisibleCount = Math.ceil((index + 1) / WEEKLY_PAGE_SIZE) * WEEKLY_PAGE_SIZE;
-            changed = true;
-        }
-        const monthKey = getMonthGroupKey(target.date).key;
-        if (monthKey && (!expandedWeeklyMonths.has(monthKey) || collapsedWeeklyMonths.has(monthKey))) {
-            expandedWeeklyMonths.add(monthKey);
-            collapsedWeeklyMonths.delete(monthKey);
             changed = true;
         }
         if (!changed) return false;

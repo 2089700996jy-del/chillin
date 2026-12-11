@@ -74,7 +74,7 @@ test('Feeds - 紧凑行判定（A1）与自动续载兜底（B2）', async () =>
     assert.equal(feeds.shouldRenderCompactFeed({ content: 'x' }, '<div class="rich-link-card"></div>', 'x'), false, '带链接速览的卡片必须保持原密度');
     assert.equal(feeds.shouldRenderCompactFeed({ content: 'x' }, '', '   '), true, '空白正文按 0 字算');
     const src = (await import('node:fs')).readFileSync(new URL('../public/js/feeds.js', import.meta.url), 'utf8');
-    assert.match(src, /new IntersectionObserver\([\s\S]*?\{ rootMargin: '600px 0px' \}/, '自动续载必须在哨兵进入视口前 600px 就预取，否则滚到底会看到空白等待');
+    assert.match(src, /new IntersectionObserver\([\s\S]*?\{ rootMargin: '240px 0px' \}/, '自动续载必须在哨兵进入视口前 240px 预取，既避免首屏抢跑又保证滚动流畅');
     assert.match(src, /if \(typeof IntersectionObserver !== 'function'\) return;/, '必须保留无 IntersectionObserver 时的兜底（不 return 的话旧浏览器会抛错、整个列表渲染不出来）');
     assert.match(src, /more\.addEventListener\('click', loadMoreFeeds\)/, '兜底按钮必须仍然可点（loadMoreFeeds 同时服务观察器与手动点击）');
 });
@@ -134,7 +134,7 @@ test('Timeline - 周记/随手记筛选条接线，筛选变化会复位分页�
 
     assert.match(html, /id="weekly-date-filter"/, '周记必须有独立的年/月筛选条');
     assert.match(html, /id="weekly-load-more-container"/, '周记的加载更多必须有独立的整宽容器，不能被多列画廊切开');
-    assert.match(weeklies, /WEEKLY_PAGE_SIZE = 60/, '周记首屏应只渲染一批，而不是全量');
+    assert.match(weeklies, /WEEKLY_PAGE_SIZE = 12/, '周记首屏应只渲染轻量一批，而不是全量');
     assert.match(weeklies, /weeklyLoadMoreContainer/, '加载更多按钮要挂到独立容器');
     assert.match(sync, /PULL_PAGE_SIZE = 100/, '聚合拉取必须有明确的每页上限');
     assert.match(sync, /cursor_' \+ spec\.resource/, '客户端必须把服务端游标带回下一页');
@@ -272,48 +272,4 @@ test('Feeds & Upload - 随手记传图未完成前锁定发送且发送后解锁
         '启动期会话门闩必须在 initInsights 之前注册，防止并发 401 竞态'
     );
     assert.match(appSrc, /checkAuth\(\{ skipInboxRefresh: true \}\)/, '启动恢复期间 checkAuth 不得抢跑 refreshAgentInbox');
-});
-
-test('Utils - groupItemsByMonth 智能按月分组折叠与手动/筛选展开优先', async () => {
-    const { getMonthGroupKey, groupItemsByMonth } = await import('../public/js/utils.js');
-    assert.deepEqual(getMonthGroupKey('2026-12-11 15:30'), { key: '2026-12', label: '2026年12月' });
-    assert.deepEqual(getMonthGroupKey('2026年9月3日'), { key: '2026-09', label: '2026年9月' });
-    assert.deepEqual(getMonthGroupKey(''), { key: 'unknown', label: '更早记录' });
-
-    // 最新月不足 5 条：默认展开最新 2 个月，第 3 个月折叠
-    const sparse = [
-        { id: 1, date: '2026-12-02' },
-        { id: 2, date: '2026-12-01' },
-        { id: 3, date: '2026-11-28' },
-        { id: 4, date: '2026-10-15' },
-    ];
-    const sparseGroups = groupItemsByMonth(sparse, (x) => x.date, { minLatestItems: 5 });
-    assert.equal(sparseGroups.length, 3);
-    assert.equal(sparseGroups[0].expanded, true);
-    assert.equal(sparseGroups[1].expanded, true);
-    assert.equal(sparseGroups[2].expanded, false);
-
-    // 最新月 >= 5 条：仅展开最新 1 个月，第 2 个月折叠
-    const dense = [
-        { id: 1, date: '2026-12-05' },
-        { id: 2, date: '2026-12-04' },
-        { id: 3, date: '2026-12-03' },
-        { id: 4, date: '2026-12-02' },
-        { id: 5, date: '2026-12-01' },
-        { id: 6, date: '2026-11-20' },
-    ];
-    const denseGroups = groupItemsByMonth(dense, (x) => x.date, { minLatestItems: 5 });
-    assert.equal(denseGroups[0].expanded, true);
-    assert.equal(denseGroups[1].expanded, false);
-
-    // 手动展开/折叠与 forceExpandAll 覆盖
-    const customGroups = groupItemsByMonth(dense, (x) => x.date, {
-        expandedSet: new Set(['2026-11']),
-        collapsedSet: new Set(['2026-12']),
-    });
-    assert.equal(customGroups[0].expanded, false);
-    assert.equal(customGroups[1].expanded, true);
-
-    const forced = groupItemsByMonth(dense, (x) => x.date, { forceExpandAll: true });
-    assert.equal(forced.every((g) => g.expanded), true);
 });

@@ -8694,7 +8694,7 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
   }
 }
 
-/* ==================== 按月折叠收纳分组 & 周记紧凑列表视图 ==================== */
+/* ==================== 周记紧凑列表视图 ==================== */
 .weekly-toolbar-row {
   display: flex;
   align-items: center;
@@ -8742,78 +8742,8 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 }
 
-.month-group {
-  grid-column: 1 / -1;
-  width: 100%;
-  margin-bottom: 14px;
-}
-
-.month-group__header {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-  margin-bottom: 10px;
-  border-radius: 12px;
-  border: 1px solid var(--surface-hairline, rgba(0, 0, 0, 0.06));
-  background: var(--card-bg, #ffffff);
-  color: var(--text-color, #1d1d1f);
-  font: inherit;
-  cursor: pointer;
-  text-align: left;
-  min-height: 40px;
-  transition: background-color 0.18s ease, border-color 0.18s ease;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.month-group__title {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.2px;
-}
-
-.month-group__count {
-  font-size: 12px;
-  color: var(--text-color-light, #6e6e73);
-  font-variant-numeric: tabular-nums;
-}
-
-.month-group__chevron {
-  margin-left: auto;
-}
-
-.month-group.is-collapsed {
-  margin-bottom: 8px;
-}
-
-.month-group.is-collapsed .month-group__header {
-  margin-bottom: 0;
-}
-
-.month-group.is-collapsed .month-group__chevron {
-  transform: rotate(0deg);
-}
-
-.month-group.is-collapsed .month-group__items {
-  display: none;
-}
-
-.month-group__items--gallery {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 20px;
-}
-
-.month-group__items--feeds {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 /* 周记紧凑列表视图 */
-.notion-collection-gallery.is-compact-list,
-.notion-collection-gallery.is-compact-list .month-group__items--gallery {
+.notion-collection-gallery.is-compact-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -8860,20 +8790,13 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
   margin-top: 0;
 }
 
-body.dark-reader-body .month-group__header {
-  background: var(--ios-secondary-bg-dark, #1c1c1e);
-  border-color: rgba(255, 255, 255, 0.08);
-  color: var(--white, #ffffff);
-}
-
 body.dark-reader-body .weekly-view-btn.active {
   background: var(--dark-surface-2, #2c2c2e);
   color: var(--white, #ffffff);
 }
 
-body.eyecare-reader-body .month-group__header {
-  background: var(--mint-100, #eef6e8);
-  border-color: rgba(76, 175, 80, 0.18);
+body.eyecare-reader-body .weekly-view-btn.active {
+  background: var(--mint-50, #f5faf1);
   color: var(--eyecare-700, #203320);
 }
 

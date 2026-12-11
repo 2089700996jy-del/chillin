@@ -1889,7 +1889,8 @@ html[data-theme="dark"] .web-kpi-card--dark {
 }
 
 @media (max-width: 720px) {
-    .web-shell { padding: 14px 16px; }
+    .web-shell { padding: 0 16px 16px; }
+    .web-top-header { margin: 0 -16px 12px; padding: 10px 16px; }
     .web-floating-dock { display: none; }
     .web-top-pills { overflow-x: auto; max-width: 60vw; }
     .web-kpi-grid, .web-kpi-grid--3, .web-sha-grid, .web-wb-grid { grid-template-columns: 1fr; }

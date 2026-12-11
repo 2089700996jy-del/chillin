@@ -334,6 +334,7 @@ export function renderSerendipityCard() {
 
     const memories = getEligibleMemories();
     if (memories.length === 0) {
+        cardEl.classList.remove('is-collapsed');
         setHtml(cardEl, `
             <div class="serendipity-empty-state">
                 <span class="serendipity-empty-icon">🌱</span>
