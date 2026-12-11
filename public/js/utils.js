@@ -555,4 +555,69 @@ export function bindDraftLifecycleFlush({
     };
 }
 
+/**
+ * 从日期字符串提取「YYYY-MM」月份分组键与展示文案（如 '2026年12月'）。
+ * 兼容 ISO（2026-12-11 / 2026-12-11 15:30）及中文日期（2026年12月11日）。
+ * @param {string | null | undefined} dateStr
+ * @returns {{ key: string, label: string }}
+ */
+export function getMonthGroupKey(dateStr) {
+    const raw = String(dateStr || '').trim();
+    const m = raw.match(/(\d{4})[-/年](\d{1,2})/);
+    if (!m) return { key: 'unknown', label: '更早记录' };
+    const year = m[1];
+    const monthNum = parseInt(m[2], 10);
+    if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) {
+        return { key: 'unknown', label: '更早记录' };
+    }
+    const mm = String(monthNum).padStart(2, '0');
+    return { key: `${year}-${mm}`, label: `${year}年${monthNum}月` };
+}
+
+/**
+ * 将已按时间排序的列表按月份归组，并计算每个月份的默认展开态：
+ * - 最新 1 个月默认展开；若最新月不足 `minLatestItems`（默认 5）条，顺带展开第 2 个月；
+ * - 若 `forceExpandAll` 为 true（例如已启用年/月筛选），全部展开；
+ * - 用户手动点开的月份（`expandedSet`）与手动收起的月份（`collapsedSet`）优先于默认规则。
+ * @template T
+ * @param {T[]} items
+ * @param {(item: T) => string | null | undefined} getDate
+ * @param {{ minLatestItems?: number, forceExpandAll?: boolean, expandedSet?: Set<string> | null, collapsedSet?: Set<string> | null }} [opts]
+ * @returns {Array<{ key: string, label: string, items: T[], expanded: boolean }>}
+ */
+export function groupItemsByMonth(items, getDate, opts = {}) {
+    const {
+        minLatestItems = 5,
+        forceExpandAll = false,
+        expandedSet = null,
+        collapsedSet = null,
+    } = opts;
+    /** @type {Array<{ key: string, label: string, items: T[], expanded: boolean }>} */
+    const groups = [];
+    /** @type {Map<string, { key: string, label: string, items: T[], expanded: boolean }>} */
+    const map = new Map();
+
+    for (const item of items || []) {
+        const { key, label } = getMonthGroupKey(getDate ? getDate(item) : '');
+        let bucket = map.get(key);
+        if (!bucket) {
+            bucket = { key, label, items: [], expanded: true };
+            map.set(key, bucket);
+            groups.push(bucket);
+        }
+        bucket.items.push(item);
+    }
+
+    const expandSecondByDefault = groups.length > 1 && groups[0].items.length < minLatestItems;
+    for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        let expanded = forceExpandAll || i === 0 || (i === 1 && expandSecondByDefault);
+        if (expandedSet && expandedSet.has(g.key)) expanded = true;
+        if (collapsedSet && collapsedSet.has(g.key)) expanded = false;
+        g.expanded = expanded;
+    }
+    return groups;
+}
+
+
 

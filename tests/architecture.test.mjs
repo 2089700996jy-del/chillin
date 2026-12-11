@@ -127,7 +127,7 @@ test('Architecture - 前端首屏体积守住预算（防无声膨胀）', async
     const gzipSize = async (p) => zlib.gzipSync(await fs.readFile(p)).length;
 
     const BUDGET = {
-        jsTotalGzip: 265 * 1024,          // 265 KB 预算（含双端 views/ 与 sync-engine/reader-core/account-security 拆分）
+        jsTotalGzip: 270 * 1024,          // 270 KB 预算（含双端 views/、account-security 懒加载与按月折叠收纳功能）
         firstScreenCssGzip: 45 * 1024,    // 首屏 public/style.css 严格守住 45 KB gzip 上限
         cssTotalGzip: 62 * 1024           // 全量 PWA CSS（含 5 个按需懒加载样式表，多流 gzip 字典开销）
     };

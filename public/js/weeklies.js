@@ -16,6 +16,8 @@ import {
     showToast,
     mountDateFilter,
     filterItemsByYearMonth,
+    getMonthGroupKey,
+    groupItemsByMonth,
     decodeCssEscapedId,
     generateUniqueId,
     bindDraftLifecycleFlush,
@@ -62,9 +64,38 @@ export function initWeeklies() {
 
     // 周记画廊也按批渲染：首屏 60 条，滚到底自动续载；筛选切换时从头开始。
     const WEEKLY_PAGE_SIZE = 60;
+    const WEEKLY_LAYOUT_KEY = 'chillin_weekly_layout';
     let weeklyVisibleCount = WEEKLY_PAGE_SIZE;
     let weeklyCategoryFilter = 'all';
     let weeklyLoadMoreObserver = null;
+    const expandedWeeklyMonths = new Set();
+    const collapsedWeeklyMonths = new Set();
+
+    const getWeeklyLayout = () => {
+        try {
+            return localStorage.getItem(WEEKLY_LAYOUT_KEY) === 'compact' ? 'compact' : 'card';
+        } catch (_) {
+            /* audit-ignore: intentional-fallback */
+            return 'card';
+        }
+    };
+    const applyWeeklyLayout = (mode) => {
+        const isCompact = mode === 'compact';
+        galleryContainer?.classList.toggle('is-compact-list', isCompact);
+        document.querySelectorAll('#weekly-view-toggle .weekly-view-btn').forEach((btn) => {
+            const active = btn.getAttribute('data-weekly-layout') === (isCompact ? 'compact' : 'card');
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+    };
+    applyWeeklyLayout(getWeeklyLayout());
+    document.getElementById('weekly-view-toggle')?.addEventListener('click', (e) => {
+        const btn = e.target instanceof Element ? e.target.closest('.weekly-view-btn[data-weekly-layout]') : null;
+        if (!btn) return;
+        const mode = btn.getAttribute('data-weekly-layout') === 'compact' ? 'compact' : 'card';
+        try { localStorage.setItem(WEEKLY_LAYOUT_KEY, mode); } catch (_) { /* audit-ignore: intentional-fallback */ }
+        applyWeeklyLayout(mode);
+    });
 
     const loadMoreWeeklies = () => {
         if (weeklyLoadMoreObserver) {
@@ -131,9 +162,7 @@ export function initWeeklies() {
             .filter(item => filter === 'all' || item.category === filter)
             .sort((a, b) => b.id - a.id);
         const sortedDB = filteredDB.slice(0, weeklyVisibleCount);
-        let rendered = 0;
-        sortedDB.forEach(item => {
-
+        const buildWeeklyCard = (item) => {
             const card = document.createElement('div');
             card.className = "notion-collection-card";
             card.dataset.id = item.id;
@@ -171,10 +200,62 @@ export function initWeeklies() {
                     });
                 }
             }
+            return card;
+        };
 
-            galleryContainer.appendChild(card);
-            rendered += 1;
+        let rendered = 0;
+        const groups = groupItemsByMonth(sortedDB, (item) => item && item.date, {
+            minLatestItems: 5,
+            forceExpandAll: Boolean(weeklyFilter?.isActive()),
+            expandedSet: expandedWeeklyMonths,
+            collapsedSet: collapsedWeeklyMonths,
         });
+
+        if (groups.length >= 2) {
+            groups.forEach((group) => {
+                const section = document.createElement('section');
+                section.className = 'month-group' + (group.expanded ? '' : ' is-collapsed');
+                section.dataset.monthKey = group.key;
+
+                const headerBtn = document.createElement('button');
+                headerBtn.type = 'button';
+                headerBtn.className = 'month-group__header';
+                headerBtn.setAttribute('aria-expanded', group.expanded ? 'true' : 'false');
+                setHtml(headerBtn, `
+                    <span class="month-group__title">${escapeHtml(group.label)}</span>
+                    <span class="month-group__count">${group.items.length} 篇</span>
+                    <svg class="k-disclosure-chevron month-group__chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                `);
+                headerBtn.addEventListener('click', () => {
+                    const willCollapse = !section.classList.contains('is-collapsed');
+                    section.classList.toggle('is-collapsed', willCollapse);
+                    headerBtn.setAttribute('aria-expanded', willCollapse ? 'false' : 'true');
+                    if (willCollapse) {
+                        collapsedWeeklyMonths.add(group.key);
+                        expandedWeeklyMonths.delete(group.key);
+                    } else {
+                        expandedWeeklyMonths.add(group.key);
+                        collapsedWeeklyMonths.delete(group.key);
+                    }
+                });
+
+                const itemsWrap = document.createElement('div');
+                itemsWrap.className = 'month-group__items month-group__items--gallery';
+                group.items.forEach((item) => {
+                    itemsWrap.appendChild(buildWeeklyCard(item));
+                    rendered += 1;
+                });
+
+                section.appendChild(headerBtn);
+                section.appendChild(itemsWrap);
+                galleryContainer.appendChild(section);
+            });
+        } else {
+            sortedDB.forEach(item => {
+                galleryContainer.appendChild(buildWeeklyCard(item));
+                rendered += 1;
+            });
+        }
         if (rendered === 0) {
             if (isSyncingNow()) {
                 setHtml(galleryContainer, skeletonListHtml(3));
@@ -814,6 +895,12 @@ export function initWeeklies() {
         if (index < 0) return false;
         if (index >= weeklyVisibleCount) {
             weeklyVisibleCount = Math.ceil((index + 1) / WEEKLY_PAGE_SIZE) * WEEKLY_PAGE_SIZE;
+            changed = true;
+        }
+        const monthKey = getMonthGroupKey(target.date).key;
+        if (monthKey && (!expandedWeeklyMonths.has(monthKey) || collapsedWeeklyMonths.has(monthKey))) {
+            expandedWeeklyMonths.add(monthKey);
+            collapsedWeeklyMonths.delete(monthKey);
             changed = true;
         }
         if (!changed) return false;

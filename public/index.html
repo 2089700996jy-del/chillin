@@ -358,11 +358,21 @@
                 <!-- 时光留痕 (Apple Inset Grouped Serendipity Card) -->
                 <div class="k-memory-card" id="serendipity-capsule-card"></div>
             </header>
-            <div class="timeline-filter" id="weekly-date-filter" hidden>
-                <select class="timeline-filter__select" data-date-year aria-label="按年份筛选周记"></select>
-                <select class="timeline-filter__select" data-date-month aria-label="按月份筛选周记" disabled></select>
-                <button type="button" class="btn-text timeline-filter__reset" data-date-reset hidden>清除筛选</button>
-                <span class="timeline-filter__count" data-date-count aria-live="polite"></span>
+            <div class="weekly-toolbar-row">
+                <div class="timeline-filter" id="weekly-date-filter" hidden>
+                    <select class="timeline-filter__select" data-date-year aria-label="按年份筛选周记"></select>
+                    <select class="timeline-filter__select" data-date-month aria-label="按月份筛选周记" disabled></select>
+                    <button type="button" class="btn-text timeline-filter__reset" data-date-reset hidden>清除筛选</button>
+                    <span class="timeline-filter__count" data-date-count aria-live="polite"></span>
+                </div>
+                <div class="weekly-view-toggle" id="weekly-view-toggle" role="group" aria-label="周记视图切换">
+                    <button type="button" class="weekly-view-btn active" data-weekly-layout="card" aria-pressed="true" title="画廊卡片视图" aria-label="画廊卡片视图">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                    </button>
+                    <button type="button" class="weekly-view-btn" data-weekly-layout="compact" aria-pressed="false" title="紧凑列表视图" aria-label="紧凑列表视图">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+                    </button>
+                </div>
             </div>
             <div class="notion-collection-gallery" id="gallery-container"></div>
             <div id="weekly-load-more-container" class="weekly-load-more-slot"></div>

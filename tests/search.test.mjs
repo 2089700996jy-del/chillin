@@ -273,3 +273,47 @@ test('Feeds & Upload - 随手记传图未完成前锁定发送且发送后解锁
     );
     assert.match(appSrc, /checkAuth\(\{ skipInboxRefresh: true \}\)/, '启动恢复期间 checkAuth 不得抢跑 refreshAgentInbox');
 });
+
+test('Utils - groupItemsByMonth 智能按月分组折叠与手动/筛选展开优先', async () => {
+    const { getMonthGroupKey, groupItemsByMonth } = await import('../public/js/utils.js');
+    assert.deepEqual(getMonthGroupKey('2026-12-11 15:30'), { key: '2026-12', label: '2026年12月' });
+    assert.deepEqual(getMonthGroupKey('2026年9月3日'), { key: '2026-09', label: '2026年9月' });
+    assert.deepEqual(getMonthGroupKey(''), { key: 'unknown', label: '更早记录' });
+
+    // 最新月不足 5 条：默认展开最新 2 个月，第 3 个月折叠
+    const sparse = [
+        { id: 1, date: '2026-12-02' },
+        { id: 2, date: '2026-12-01' },
+        { id: 3, date: '2026-11-28' },
+        { id: 4, date: '2026-10-15' },
+    ];
+    const sparseGroups = groupItemsByMonth(sparse, (x) => x.date, { minLatestItems: 5 });
+    assert.equal(sparseGroups.length, 3);
+    assert.equal(sparseGroups[0].expanded, true);
+    assert.equal(sparseGroups[1].expanded, true);
+    assert.equal(sparseGroups[2].expanded, false);
+
+    // 最新月 >= 5 条：仅展开最新 1 个月，第 2 个月折叠
+    const dense = [
+        { id: 1, date: '2026-12-05' },
+        { id: 2, date: '2026-12-04' },
+        { id: 3, date: '2026-12-03' },
+        { id: 4, date: '2026-12-02' },
+        { id: 5, date: '2026-12-01' },
+        { id: 6, date: '2026-11-20' },
+    ];
+    const denseGroups = groupItemsByMonth(dense, (x) => x.date, { minLatestItems: 5 });
+    assert.equal(denseGroups[0].expanded, true);
+    assert.equal(denseGroups[1].expanded, false);
+
+    // 手动展开/折叠与 forceExpandAll 覆盖
+    const customGroups = groupItemsByMonth(dense, (x) => x.date, {
+        expandedSet: new Set(['2026-11']),
+        collapsedSet: new Set(['2026-12']),
+    });
+    assert.equal(customGroups[0].expanded, false);
+    assert.equal(customGroups[1].expanded, true);
+
+    const forced = groupItemsByMonth(dense, (x) => x.date, { forceExpandAll: true });
+    assert.equal(forced.every((g) => g.expanded), true);
+});

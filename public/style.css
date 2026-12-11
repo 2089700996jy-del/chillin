@@ -8694,6 +8694,189 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
   }
 }
 
+/* ==================== 按月折叠收纳分组 & 周记紧凑列表视图 ==================== */
+.weekly-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  min-height: 34px;
+}
+
+.weekly-toolbar-row .timeline-filter {
+  margin-bottom: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.weekly-view-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(var(--neutral-rgb, 120, 120, 128), 0.12);
+  flex-shrink: 0;
+}
+
+.weekly-view-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-color-light, #6e6e73);
+  width: 32px;
+  height: 28px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.weekly-view-btn.active {
+  background: var(--card-bg, #ffffff);
+  color: var(--text-color, #1d1d1f);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.month-group {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin-bottom: 14px;
+}
+
+.month-group__header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--surface-hairline, rgba(0, 0, 0, 0.06));
+  background: var(--card-bg, #ffffff);
+  color: var(--text-color, #1d1d1f);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-height: 40px;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.month-group__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+.month-group__count {
+  font-size: 12px;
+  color: var(--text-color-light, #6e6e73);
+  font-variant-numeric: tabular-nums;
+}
+
+.month-group__chevron {
+  margin-left: auto;
+}
+
+.month-group.is-collapsed {
+  margin-bottom: 8px;
+}
+
+.month-group.is-collapsed .month-group__header {
+  margin-bottom: 0;
+}
+
+.month-group.is-collapsed .month-group__chevron {
+  transform: rotate(0deg);
+}
+
+.month-group.is-collapsed .month-group__items {
+  display: none;
+}
+
+.month-group__items--gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.month-group__items--feeds {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 周记紧凑列表视图 */
+.notion-collection-gallery.is-compact-list,
+.notion-collection-gallery.is-compact-list .month-group__items--gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notion-collection-gallery.is-compact-list .notion-collection-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+}
+
+.notion-collection-gallery.is-compact-list .notion-collection-card__cover {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  object-fit: cover;
+  margin: 0;
+}
+
+.notion-collection-gallery.is-compact-list .notion-collection-card__content {
+  padding: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.notion-collection-gallery.is-compact-list .card-title {
+  font-size: 15px;
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notion-collection-gallery.is-compact-list .card-summary {
+  display: none;
+}
+
+.notion-collection-gallery.is-compact-list .card-date {
+  font-size: 12px;
+  margin-top: 0;
+}
+
+body.dark-reader-body .month-group__header {
+  background: var(--ios-secondary-bg-dark, #1c1c1e);
+  border-color: rgba(255, 255, 255, 0.08);
+  color: var(--white, #ffffff);
+}
+
+body.dark-reader-body .weekly-view-btn.active {
+  background: var(--dark-surface-2, #2c2c2e);
+  color: var(--white, #ffffff);
+}
+
+body.eyecare-reader-body .month-group__header {
+  background: var(--mint-100, #eef6e8);
+  border-color: rgba(76, 175, 80, 0.18);
+  color: var(--eyecare-700, #203320);
+}
+
 /* Desktop-only Web Ops Console (不影响移动端) */
 /* ========================================== */
 @media (max-width: 768px) {
