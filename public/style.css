@@ -10336,6 +10336,201 @@ input:focus-visible:not(.k-journal-input):not(.k-searchbar-input):not(.cockpit-i
 .insight-thread-actions .btn-text { min-height: 30px; margin-left: 0; padding: 5px 7px; font-size: 12px; color: var(--text-color-light); }
 @media (min-width: 720px) { .insight-thread-card { flex-basis: 46%; } }
 /* Agent Goals & Cockpit styles extracted to /css/agent-goals.css (lazy-loaded by feature-loader.js) */
+
+/* ========================================== */
+/* DESKTOP SIDEBAR & WORKSTATION LAYOUT (>=1024px) */
+/* ========================================== */
+.app-desktop-sidebar {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  body:not(.not-authenticated):not(.in-reader-book) .app-desktop-sidebar {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 220px;
+    background: var(--card-bg);
+    border-right: 1px solid var(--surface-hairline);
+    padding: 16px 12px 14px;
+    box-sizing: border-box;
+    z-index: var(--z-nav);
+    user-select: none;
+  }
+
+  body:not(.not-authenticated):not(.in-reader-book) .super-navbar {
+    left: 220px;
+    width: calc(100% - 220px);
+  }
+
+  body:not(.not-authenticated):not(.in-reader-book) .super-navbar__menu,
+  body:not(.not-authenticated):not(.in-reader-book) .nav-brand-desktop {
+    display: none;
+  }
+
+  body:not(.not-authenticated):not(.in-reader-book) .notion-app {
+    margin-left: 220px;
+    max-width: 1100px;
+    padding: 76px 28px 60px;
+  }
+
+  body:not(.not-authenticated):not(.in-reader-book) .notion-app.wide-workspace {
+    max-width: calc(100vw - 220px);
+    width: calc(100vw - 220px);
+    padding: 68px 24px 40px;
+  }
+}
+
+.sidebar-top {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 14px;
+}
+
+.sidebar-brand-icon {
+  color: var(--ios-green);
+  flex-shrink: 0;
+}
+
+.sidebar-brand-text {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-color);
+  letter-spacing: -0.3px;
+}
+
+.sidebar-version-badge {
+  font-size: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(var(--neutral-rgb), 0.1);
+  color: var(--text-color-light);
+  margin-left: 4px;
+}
+
+.sidebar-nav-group {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-nav-group--agent {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--surface-hairline);
+}
+
+.sidebar-nav-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-color-light);
+  padding: 0 8px 6px;
+}
+
+.sidebar-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: var(--text-color-light);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  box-sizing: border-box;
+  width: 100%;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.sidebar-nav-item:hover {
+  background: var(--hover-bg);
+  color: var(--text-color);
+}
+
+.sidebar-nav-item.active {
+  background: rgba(var(--label-rgb), 0.08);
+  color: var(--text-color);
+  font-weight: 600;
+}
+
+.sidebar-item-icon {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.sidebar-item-label {
+  flex: 1;
+  text-align: left;
+}
+
+.sidebar-agent-item.active {
+  background: rgba(var(--label-rgb), 0.08);
+  border-color: rgba(var(--neutral-rgb), 0.18);
+  color: var(--text-color);
+}
+
+.sidebar-agent-badge {
+  background: var(--ios-red);
+  color: var(--white);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 10px;
+}
+
+.sidebar-bottom {
+  padding: 10px 6px 2px;
+  border-top: 1px solid var(--surface-hairline);
+}
+
+.sidebar-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-color-light);
+}
+
+.sidebar-status-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sidebar-status-icon {
+  color: var(--text-color-light);
+  flex-shrink: 0;
+}
+
+.sidebar-status-pill {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--ios-green);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(var(--neutral-rgb), 0.1);
+}
+
+
 /* ========================================== */
 /* Desktop-only Web Ops Console (不影响移动端) */
 /* ========================================== */

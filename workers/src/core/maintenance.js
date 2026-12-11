@@ -23,10 +23,10 @@ export const CLAW_CRON = '* * * * *';
 /** 单 Worker 分钟级 Cron 软预算（默认 45s，留出 15s 余量防下一分钟重叠） */
 export const MINUTE_CRON_SOFT_BUDGET_MS = 45 * 1000;
 
-function parsePositiveMs(raw, fallback) {
+function parseNonNegativeMs(raw, fallback) {
     if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
     const n = Number(raw);
-    return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
 }
 
 /** 默认低频维护任务周期（小时；0 表示禁用），可通过 env.OPS_MAINTENANCE_SCHEDULE_JSON 覆盖 */
@@ -233,12 +233,11 @@ export async function runHourlyMaintenance(env, options = {}) {
 export async function runScheduled(env, event, pollOptions, ctx) {
     if (event && event.cron === CLAW_CRON) {
         const minuteStartMs = Date.now();
-        const minuteBudgetMs = parsePositiveMs(
-            pollOptions && pollOptions.minuteBudgetMs !== undefined
-                ? pollOptions.minuteBudgetMs
-                : (env && env.MINUTE_CRON_BUDGET_MS),
-            MINUTE_CRON_SOFT_BUDGET_MS
-        );
+        const rawMinuteBudget = pollOptions && pollOptions.minuteBudgetMs !== undefined
+            ? pollOptions.minuteBudgetMs
+            : (env && env.MINUTE_CRON_BUDGET_MS);
+        const parsedMinuteBudget = parseNonNegativeMs(rawMinuteBudget, MINUTE_CRON_SOFT_BUDGET_MS);
+        const minuteBudgetMs = parsedMinuteBudget > 0 ? parsedMinuteBudget : MINUTE_CRON_SOFT_BUDGET_MS;
         const scheduledMs = Number.isFinite(pollOptions && pollOptions.nowMs)
             ? Number(pollOptions.nowMs)
             : (event && event.scheduledTime ? Number(event.scheduledTime) : Date.now());
@@ -376,7 +375,7 @@ export async function runScheduled(env, event, pollOptions, ctx) {
         const elapsedBeforePoll = Date.now() - minuteStartMs;
         const remainingBudgetMs = Math.max(0, minuteBudgetMs - elapsedBeforePoll);
         if (opts.budgetMs === undefined) {
-            const envPollBudget = parsePositiveMs(env && env.CLAW_POLL_BUDGET_MS, null);
+            const envPollBudget = parseNonNegativeMs(env && env.CLAW_POLL_BUDGET_MS, null);
             if (envPollBudget !== null) {
                 opts.budgetMs = Math.min(envPollBudget, Math.max(5000, remainingBudgetMs - 3000));
             } else if (remainingBudgetMs < 28000) {
