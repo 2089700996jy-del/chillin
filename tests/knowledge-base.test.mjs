@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleClipBookmark } from '../workers/src/garden-resources.js';
-import { isPrivateOrReservedIp, runWebTool } from '../workers/src/agent-web.js';
+import { handleClipBookmark } from '../workers/src/garden/garden-resources.js';
+import { isPrivateOrReservedIp, runWebTool } from '../workers/src/agent/agent-web.js';
 
 function makeJsonRequest(body) {
     return new Request('https://chillin.example/api/bookmarks/clip', {

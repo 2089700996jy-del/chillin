@@ -118,7 +118,7 @@ node scripts/migrate-files-to-r2.mjs --clear-data # 确认无误后清空 D1 里
 
 > ⚠️ 本仓库**故意不在 §wrangler.toml§ 里写 §pages_build_output_dir§**：该文件是 Worker 配置（含 §main§ 与 D1 绑定），同一个文件无法同时作为 Pages 配置，混写会让 §wrangler§ 报错。改这项设置请走 Dashboard → Settings → Builds & deployments，或 §PATCH /accounts/{account_id}/pages/projects/chillin§ 的 §build_config.destination_dir§。
 
-> 历史背景：迁移前发布目录为空 → Pages 发布整个仓库根，导致 §/workers/src/security.js§、§/migrations/*.sql§、§/tests/*§、§/AGENTS.md§ 等**可被公开下载**（无密钥泄露，因为 §.dev.vars§ / §backups/§ 从未入库）。现已改为只发布 §public/§。
+> 历史背景：迁移前发布目录为空 → Pages 发布整个仓库根，导致 §/workers/src/core/security.js§、§/migrations/*.sql§、§/tests/*§、§/AGENTS.md§ 等**可被公开下载**（无密钥泄露，因为 §.dev.vars§ / §backups/§ 从未入库）。现已改为只发布 §public/§。
 
 > ⚠️ **升级顺序**：涉及后端接口或会话机制的改动，务必先 `npx wrangler deploy` 再推送前端，避免前端调用旧版 Worker。顺序写反时前端自己也救不了自己，所以 `public/js/pwa-update.js` 启动时会比对 Worker 的 `/api/app-version`：一旦发现自己比后端新，就弹一次「后端还停在 vX，请先 npx wrangler deploy」的提示（同一个旧版本每会话只提示一次，本地预览不触发）。
 
@@ -191,7 +191,7 @@ npm run ship -- --message "fix(x): ..." --push   # 一键：门禁 → 迁移校
 | [`tests/bot-health.test.mjs`](tests/bot-health.test.mjs) | 健康打卡：一句话解析出步数/睡眠/中高强度/静息心率/体重（斤折半、千分位）、越界值点名不写库、只认显式格式不劫持聊天、一天一行 UPSERT 只覆盖本次字段、日期一律东八区、汇总只统计真的记过该字段的天（真实 SQLite） |
 | [`tests/bot-outreach.test.mjs`](tests/bot-outreach.test.mjs) | Bot 主动关怀：东八区时窗与当天唯一开口时刻、每天至多一次、刚聊完 30 分钟内不插嘴、6 小时内聊过时把最近对话当背景、只用 3 天前旧素材、随机频率闸门、模型 SKIP 否决权、内容安全、发送失败与开关接口、**主动消息写进对话记忆（带出处）**（真实 SQLite） |
 | [`tests/bot-reminders.test.mjs`](tests/bot-reminders.test.mjs) | 定点提醒：中文数字与相对/绝对时刻解析、越界与「已经过去」一律反问不猜、只软删的取消、到点必达与 10 分钟只追问一次（慢任务 2 小时）、追问失败退避重试与次数上限、超 2 小时不补发、发送失败退回 pending、同一分钟幂等（真实 SQLite） |
-| [`tests/bot-web.test.mjs`](tests/bot-web.test.mjs) | 联网检索：三档分流闸门（花园线索强制回本地）、上游 DeepSeek/Jina 双形态 JSON 与 markdown 解析去重、`need_content` 正文优先于 summary、相对时间并成具体日期（东八区）、半截 JSON 一律不当来源、失败分类与文案、6 小时缓存与每人每天 100 次上限（命中缓存不扣额度）与每分钟 2 次突发闸、合成死线退化与出处按需（真实 SQLite）；v2.5.150 起先做 4s 死线的检索词规划（`planWebQueries`）再多条并行检索（最多 3 条、按 `rerank_score` 去重排序、部分失败不影响整体）；上游适配层统一在 `workers/src/bot-web.js` |
+| [`tests/bot-web.test.mjs`](tests/bot-web.test.mjs) | 联网检索：三档分流闸门（花园线索强制回本地）、上游 DeepSeek/Jina 双形态 JSON 与 markdown 解析去重、`need_content` 正文优先于 summary、相对时间并成具体日期（东八区）、半截 JSON 一律不当来源、失败分类与文案、6 小时缓存与每人每天 100 次上限（命中缓存不扣额度）与每分钟 2 次突发闸、合成死线退化与出处按需（真实 SQLite）；v2.5.150 起先做 4s 死线的检索词规划（`planWebQueries`）再多条并行检索（最多 3 条、按 `rerank_score` 去重排序、部分失败不影响整体）；上游适配层统一在 `workers/src/bot/bot-web.js` |
 | [`tests/bot-weather.test.mjs`](tests/bot-weather.test.mjs) | 和风天气：Ed25519 JWT 与 API Key 双模认证、24h 逐小时极温与降水区间提取、昨日温差与昼夜温差计算、8:00 晨间关怀「无事不扰」静默门禁、白天随手查（真实 SQLite） |
 | [`tests/web-separation.test.mjs`](tests/web-separation.test.mjs) | Web/PWA 隔离：桌面端 `/` 自动分流 `/web/`、移动端与 standalone PWA 留守 `/`、`/web/` 样式隔离与 CSP/Trusted Types 合规 |
 | [`tests/knowledge-base.test.mjs`](tests/knowledge-base.test.mjs) | 个人知识库：网页剪藏接口 SSRF 拦截、标题链接注入清洗与无 LLM 摘要兜底 |
@@ -212,7 +212,7 @@ npm run bump:minor
 * **会话**：`HttpOnly` + `SameSite=Lax`（HTTPS 附带 `Secure`）Cookie，同时兼容旧版 `Bearer` 令牌；**数据库只保存令牌的 SHA-256 摘要**；支持「全部退出」
 * **限流**：内存桶快速拒绝 + D1 跨实例共享计数（登录 / 注册 / 上传 / AI 问答 / 改密 / 导出 / 备份邮件 3 封每小时），D1 异常时自动降级不阻断业务
 * **输入**：SQL 全参数化、富文本 DOMPurify 白名单清洗、图片二进制魔数嗅探；**所有 JSON 入口都经 `readJsonCapped` 限长**（书籍 20MB、备份邮件 12MB、批量同步 4MB + 每种资源 200 条 + 单条 200KB、资源 CRUD 512KB、阅读进度 8KB、账号接口 8KB、AI 问答 256KB + 问题 ≤4000 字 + 历史 ≤20 条），网关另有一道 **21MB 声明长度兜底**（新入口忘了设上限也不会被撑爆）——超限在**读取过程中**就中止，不会先把超大请求读进内存
-* **响应头**：CSP（`script-src` 已去除 `'unsafe-inline'`，内联脚本用 sha256 白名单，且**不再放行任何第三方脚本域**——DOMPurify 已自托管到 `vendor/`）、HSTS、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`，见 [`public/_headers`](public/_headers) 与 `workers/src/security.js`
+* **响应头**：CSP（`script-src` 已去除 `'unsafe-inline'`，内联脚本用 sha256 白名单，且**不再放行任何第三方脚本域**——DOMPurify 已自托管到 `vendor/`）、HSTS、`X-Frame-Options`、`Referrer-Policy`、`Permissions-Policy`，见 [`public/_headers`](public/_headers) 与 `workers/src/core/security.js`
 * **HTML 注入收口**：全站 `innerHTML` 写入统一经过 [`public/js/trusted-types.js`](public/js/trusted-types.js) 的 `setHtml()`（Trusted Types 策略 `chillin#html`，测试会拦截绕过行为）；CSP **已强制启用** `require-trusted-types-for 'script'`，绕过 `setHtml()` 的赋值会被浏览器直接拒绝
 
 ## 开发规约

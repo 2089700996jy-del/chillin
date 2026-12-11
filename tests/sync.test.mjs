@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDb, seedUser, sqliteTest } from './fake-d1.mjs';
-import { handleSyncBatch } from '../workers/src/garden-sync.js';
+import { handleSyncBatch } from '../workers/src/garden/garden-sync.js';
 const integration = sqliteTest;
 
 // Node.js test environment mock for browser globals
@@ -1043,4 +1043,76 @@ test('Sync - hasResourceListChanged detects same-second content changes', async 
     const next = [{ id: 10, title: 'T', content: 'v3', updated_at: '2026-12-01 17:17:05', _dirty: false }];
     assert.equal(hasResourceListChanged(prev, next), true);
     assert.equal(hasResourceListChanged(prev, [{ ...prev[0] }]), false);
+});
+
+test('Draft Lifecycle - bindDraftLifecycleFlush flushes on hidden/pagehide only when target editor is active and dirty', async () => {
+    const { bindDraftLifecycleFlush } = await import('../public/js/utils.js');
+    const docListeners = new Map();
+    const winListeners = new Map();
+    let activeViewId = 'view-note-editor';
+    let dirty = true;
+    let saves = 0;
+
+    const docStub = {
+        visibilityState: 'visible',
+        querySelector(selector) {
+            return selector === '.view-section.active' ? { id: activeViewId } : null;
+        },
+        addEventListener(type, fn) { docListeners.set(type, fn); },
+        removeEventListener(type, fn) { if (docListeners.get(type) === fn) docListeners.delete(type); }
+    };
+    const winStub = {
+        addEventListener(type, fn) { winListeners.set(type, fn); },
+        removeEventListener(type, fn) { if (winListeners.get(type) === fn) winListeners.delete(type); }
+    };
+
+    const handle = bindDraftLifecycleFlush({
+        viewId: 'view-note-editor',
+        hasUnsavedChanges: () => dirty,
+        saveDraft: () => { saves += 1; },
+        doc: docStub,
+        win: winStub
+    });
+
+    // visibilityState === 'visible' 不应触发草稿写入
+    docListeners.get('visibilitychange')();
+    assert.equal(saves, 0);
+
+    // 切后台 (hidden) 且处于目标编辑页 + 有未保存改动 → 立即落盘
+    docStub.visibilityState = 'hidden';
+    docListeners.get('visibilitychange')();
+    assert.equal(saves, 1);
+
+    // pagehide → 立即落盘
+    winListeners.get('pagehide')();
+    assert.equal(saves, 2);
+
+    // 切到其他视图时不应误写草稿
+    activeViewId = 'view-notes';
+    docListeners.get('visibilitychange')();
+    winListeners.get('pagehide')();
+    assert.equal(saves, 2);
+
+    // 回到目标编辑页但无未保存改动时不应写草稿
+    activeViewId = 'view-note-editor';
+    dirty = false;
+    winListeners.get('pagehide')();
+    assert.equal(saves, 2);
+
+    // dispose 解除监听
+    handle.dispose();
+    assert.equal(docListeners.size, 0);
+    assert.equal(winListeners.size, 0);
+});
+
+test('Draft Lifecycle - notes.js 与 weeklies.js 均已接入切后台与 pagehide 草稿防丢钩子', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const notesSrc = fs.readFileSync(path.join(rootDir, 'public/js/notes.js'), 'utf8');
+    const weekliesSrc = fs.readFileSync(path.join(rootDir, 'public/js/weeklies.js'), 'utf8');
+
+    assert.match(notesSrc, /bindDraftLifecycleFlush\(\{\s*viewId:\s*'view-note-editor'/, 'notes.js 应绑定 view-note-editor 生命周期草稿落盘');
+    assert.match(weekliesSrc, /bindDraftLifecycleFlush\(\{\s*viewId:\s*'view-editor'/, 'weeklies.js 应绑定 view-editor 生命周期草稿落盘');
 });

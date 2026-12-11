@@ -52,12 +52,27 @@ function getEnclosingFunction(code, index) {
     return '(anonymous)';
 }
 
+function listFilesRecursive(dir, filter) {
+    const abs = path.join(root, dir);
+    if (!fs.existsSync(abs)) return [];
+    const results = [];
+    const walk = (cur) => {
+        for (const entry of fs.readdirSync(cur, { withFileTypes: true })) {
+            const full = path.join(cur, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (filter(entry.name)) results.push(full);
+        }
+    };
+    walk(abs);
+    return results;
+}
+
 // ── 规则 1: 静默吞错扫描器 (Silent Catch Detector) ──
 function auditSilentCatches() {
     const jsFiles = [
         path.join(root, 'public', 'app.js'),
         ...listDir('public/js', (f) => f.endsWith('.js')).map((f) => path.join(root, 'public', 'js', f)),
-        ...listDir('workers/src', (f) => f.endsWith('.js')).map((f) => path.join(root, 'workers', 'src', f))
+        ...listFilesRecursive('workers/src', (f) => f.endsWith('.js'))
     ];
 
     for (const file of jsFiles) {
@@ -180,8 +195,8 @@ function auditRouteAlignment() {
     }
 
     const gatewayCode = fs.readFileSync(path.join(root, 'workers', 'api.js'), 'utf8');
-    const workerSrcFiles = listDir('workers/src', (f) => f.endsWith('.js'))
-        .map((f) => fs.readFileSync(path.join(root, 'workers', 'src', f), 'utf8'))
+    const workerSrcFiles = listFilesRecursive('workers/src', (f) => f.endsWith('.js'))
+        .map((full) => fs.readFileSync(full, 'utf8'))
         .join('\n');
     const allBackendCode = gatewayCode + '\n' + workerSrcFiles;
 
@@ -245,8 +260,7 @@ function auditSqlMigrationIntegrity() {
         }
     }
 
-    const workerFiles = listDir('workers/src', (f) => f.endsWith('.js'))
-        .map((f) => path.join(root, 'workers', 'src', f));
+    const workerFiles = listFilesRecursive('workers/src', (f) => f.endsWith('.js'));
 
     const sqlKeywords = new Set([
         'set', 'where', 'values', 'select', 'default', 'null', 'json', 'pragma', 'if', 'case', 'when',

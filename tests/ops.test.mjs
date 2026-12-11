@@ -5,11 +5,11 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { sqliteTest, createTestDb, seedUser } from './fake-d1.mjs';
-import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText, recordOpsEvent, checkDataConsistency } from '../workers/src/ops-tasks.js';
-import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops.js';
-import { runHourlyMaintenance, runScheduled, CLAW_CRON } from '../workers/src/maintenance.js';
-import { pollClawAccounts } from '../workers/src/bot-claw.js';
-import { scanAndAudit } from '../workers/src/audit.js';
+import { recordTaskOutcome, cleanupOpsHistory, sanitizeOpsText, recordOpsEvent, checkDataConsistency } from '../workers/src/ops/ops-tasks.js';
+import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck, getRuntimeMetadata, evaluateVersionConsistency } from '../workers/src/ops/ops.js';
+import { runHourlyMaintenance, runScheduled, CLAW_CRON } from '../workers/src/core/maintenance.js';
+import { pollClawAccounts } from '../workers/src/bot/bot-claw.js';
+import { scanAndAudit } from '../workers/src/core/audit.js';
 import { signOpsPayload } from '../scripts/ops-report.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -926,4 +926,41 @@ sqliteTest('Ops Report CLI - 本地开发允许未配置密钥但显式标出，
     assert.match(String(ciErr.stderr || ''), /::error::/);
     const ciOut = await fs.readFile(outFile, 'utf8');
     assert.match(ciOut, /ops_status=unconfigured/);
+});
+
+sqliteTest('Ops Cron Budget - computeTaskMetricsSummary 聚合 P95 耗时与失败率并透出至 overview', async () => {
+    const { computeTaskMetricsSummary } = await import('../workers/src/ops/ops-tasks.js');
+    const summary = computeTaskMetricsSummary([
+        { task_key: 'bot_reminders', status: 'success', duration_ms: 100 },
+        { task_key: 'bot_reminders', status: 'success', duration_ms: 200 },
+        { task_key: 'bot_reminders', status: 'failure', duration_ms: 900 },
+        { task_key: 'bot_reminders', status: 'success', duration_ms: 150 },
+        { task_key: 'agent_auto_resume', status: 'partial_failure', duration_ms: 48000 }
+    ]);
+    assert.equal(summary.bot_reminders.sampleCount, 4);
+    assert.equal(summary.bot_reminders.failureCount, 1);
+    assert.equal(summary.bot_reminders.failureRate, 0.25);
+    assert.equal(summary.bot_reminders.p95DurationMs, 900);
+    assert.equal(summary.bot_reminders.avgDurationMs, 338);
+    assert.equal(summary.agent_auto_resume.failureRate, 1);
+    assert.equal(summary.agent_auto_resume.p95DurationMs, 48000);
+
+    const db = await createTestDb();
+    const env = { OPS_ADMIN_USER_IDS: '1', CHILLIN_GIT_SHA: SHA_A };
+    await recordTaskOutcome(db, env, {
+        taskKey: 'agent_auto_resume',
+        taskGroup: 'minute_cron',
+        displayName: 'Agent 后台调度',
+        ok: true,
+        hasWork: true,
+        durationMs: 46000,
+        nowMs: Date.now()
+    });
+    const res = await handleOpsApi('/api/ops/overview', 'GET', new URL('https://example.com/api/ops/overview'), env, db, 1, '2.5.314');
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const agentTask = body.tasks.find((t) => t.task_key === 'agent_auto_resume');
+    assert.ok(agentTask);
+    assert.equal(agentTask.p95DurationMs, 46000);
+    assert.equal(agentTask.nearTimeout, true, 'P95 >= 45000ms 时应触发 nearTimeout 预警');
 });

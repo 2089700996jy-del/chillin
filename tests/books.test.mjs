@@ -4,7 +4,7 @@ import { createTestDb, seedUser, sqliteSkip } from './fake-d1.mjs';
 import { FakeR2 } from './fake-r2.mjs';
 
 const { handleListReaderBooks, handlePutReaderBook, handleGetReaderBook, handleDeleteReaderBook } =
-    await import('../workers/src/garden-books.js');
+    await import('../workers/src/garden/garden-books.js');
 
 const BOOK_KEY = '测试小说::3';
 const BOOK_TEXT = '第一章 起风了\n正文内容一\n第二章 落雨\n正文内容二\n第三章 天晴\n正文内容三';

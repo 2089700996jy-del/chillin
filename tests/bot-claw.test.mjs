@@ -24,8 +24,8 @@ import {
     drainClawInbox,
     cleanupClawInbox,
     userDrainingQueues
-} from '../workers/src/bot-claw.js';
-import { toClawText, formatListOutput } from '../workers/src/bot-commands.js';
+} from '../workers/src/bot/bot-claw.js';
+import { toClawText, formatListOutput } from '../workers/src/bot/bot-commands.js';
 import {
     extractClawImageItems,
     resolveClawImageUrl,
@@ -38,11 +38,11 @@ import {
     clawImageKeys,
     unwrapHexAsciiKey,
     aes128EcbDecrypt
-} from '../workers/src/bot-media.js';
-import { describeClawImageContent, analyzeClawImages, isDeepVisionQuestion } from '../workers/src/bot-vision.js';
-import { maybeClawImageFollowUp } from '../workers/src/bot-image-flow.js';
-import { callCustomLlmWithMessages } from '../workers/src/llm.js';
-import { CLAW_CRON, runScheduled } from '../workers/src/maintenance.js';
+} from '../workers/src/bot/bot-media.js';
+import { describeClawImageContent, analyzeClawImages, isDeepVisionQuestion } from '../workers/src/bot/bot-image-flow.js';
+import { maybeClawImageFollowUp } from '../workers/src/bot/bot-image-flow.js';
+import { callCustomLlmWithMessages } from '../workers/src/ai/llm.js';
+import { CLAW_CRON, runScheduled } from '../workers/src/core/maintenance.js';
 import {
     parseRecordCommand,
     parseBookmarkCommand,
@@ -54,7 +54,7 @@ import {
     wantsEvidence,
     sourceLabel,
     BOT_HELP_TEXT
-} from '../workers/src/bot-commands.js';
+} from '../workers/src/bot/bot-commands.js';
 import {
     loadChatContext,
     listProfile,
@@ -67,7 +67,7 @@ import {
     savePendingMedia,
     parseProposeMemory,
     findConflictingProfileItem
-} from '../workers/src/bot-memory.js';
+} from '../workers/src/bot/bot-memory.js';
 import {
     classifyUserIntent,
     shouldRetrieveGarden,
@@ -77,14 +77,14 @@ import {
     INTENT_PROFILE_QA,
     INTENT_KNOWLEDGE_RAG,
     INTENT_CHITCHAT
-} from '../workers/src/bot-commands.js';
+} from '../workers/src/bot/bot-commands.js';
 import {
     listPreferences,
     loadPreferencePrompt,
     detectFeedbackPreference,
     handleBotPreferencesApi,
     PREF_MAX_ITEMS
-} from '../workers/src/bot-preferences.js';
+} from '../workers/src/bot/bot-preferences.js';
 import {
     extractFirstUrl,
     isAllowedOutboundUrl,
@@ -98,7 +98,7 @@ import {
     LINK_HTML_MAX_BYTES,
     LINK_READER_DEFAULT_URL,
     xiaoyuzhouHostOf
-} from '../workers/src/bot-links.js';
+} from '../workers/src/bot/bot-links.js';
 
 /**
  * 微信 ClawBot（官方 iLink 协议）：传输层纯函数 + D1 接入层 + 每分钟长轮询。
@@ -2411,7 +2411,7 @@ test('ClawBot - 应用内二维码绑定/解绑卡片接齐四个端点，关闭
     const auth = fs.readFileSync(new URL('../public/js/auth.js', import.meta.url), 'utf8');
     const botClawUi = fs.readFileSync(new URL('../public/js/bot-claw-ui.js', import.meta.url), 'utf8');
     const api = fs.readFileSync(new URL('../workers/api.js', import.meta.url), 'utf8');
-    const maintenance = fs.readFileSync(new URL('../workers/src/maintenance.js', import.meta.url), 'utf8');
+    const maintenance = fs.readFileSync(new URL('../workers/src/core/maintenance.js', import.meta.url), 'utf8');
 
     for (const id of ['bot-claw-title', 'bot-claw-hint', 'btn-bot-claw-bind', 'btn-bot-claw-unbind', 'bot-claw-qr', 'bot-claw-qr-img', 'bot-claw-qr-hint', 'btn-bot-claw-cancel']) {
         assert.ok(html.includes('id="' + id + '"'), 'index.html 缺少绑定卡片节点 #' + id);
@@ -2791,7 +2791,7 @@ integration('ClawBot - [V-02] 高优先级待确认指令（删收藏）绝不�
 });
 
 integration('ClawBot - [V-06] 超过 10MB 的多图或大图在视觉分析前安全预算截断防 Worker 128MB OOM', async () => {
-    const { MAX_TOTAL_IMAGE_BYTES, MAX_SINGLE_IMAGE_BYTES, filterImagesWithinBudget } = await import('../workers/src/bot-vision.js');
+    const { MAX_TOTAL_IMAGE_BYTES, MAX_SINGLE_IMAGE_BYTES, filterImagesWithinBudget } = await import('../workers/src/bot/bot-image-flow.js');
     assert.equal(MAX_TOTAL_IMAGE_BYTES, 10 * 1024 * 1024);
     assert.equal(MAX_SINGLE_IMAGE_BYTES, 5 * 1024 * 1024);
 

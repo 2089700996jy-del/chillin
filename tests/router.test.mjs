@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDb, sqliteTest } from './fake-d1.mjs';
 import { FakeR2 } from './fake-r2.mjs';
-import { handleRegister } from '../workers/src/auth.js';
+import { handleRegister } from '../workers/src/core/auth.js';
 import api from '../workers/api.js';
 
 /**

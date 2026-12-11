@@ -25,7 +25,7 @@ import {
     maybeRunHealthCommand,
     HEALTH_REPORT_DAYS,
     HEALTH_RANGES
-} from '../workers/src/bot-health.js';
+} from '../workers/src/bot/bot-health.js';
 
 /** 冻结的「现在」：东八区 2026-10-23 20:19 */
 const NOW = Date.parse('2026-10-23T12:19:00+00:00');

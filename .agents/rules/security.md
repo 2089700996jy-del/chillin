@@ -30,7 +30,7 @@
 
 ## 3. 服务端出站抓取 (SSRF) 防御 —— 白名单制
 
-服务端出站抓取点仅收敛于外链速览（[`workers/src/bot-links.js`](../../workers/src/bot-links.js)），严格实行白名单与防御式网络约束：
+服务端出站抓取点仅收敛于外链速览（[`workers/src/bot/bot-links.js`](../../workers/src/bot/bot-links.js)），严格实行白名单与防御式网络约束：
 
 1. **域名白名单**：只允许 `xiaoyuzhoufm.com`（页面）与 `xyzcdn.net`（图床）及其子域；**不做通用外链预览**，白名单之外的 URL 绝不出站请求。
 2. **协议与端口**：只允许 `https:`，端口必须是 443（显式非默认端口一律拒绝）；拒绝包含 userinfo 的 URL。

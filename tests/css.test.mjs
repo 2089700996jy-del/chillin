@@ -15,7 +15,12 @@ import { fileURLToPath } from 'node:url';
  * 它们是**有意预留**的令牌阶梯（见 :root 注释），不是死代码——不要按「未引用」删掉。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');
+const cssDir = path.join(root, 'public', 'css');
+const extraCss = fs.existsSync(cssDir)
+    ? fs.readdirSync(cssDir).filter((f) => f.endsWith('.css')).sort()
+        .map((f) => fs.readFileSync(path.join(cssDir, f), 'utf8')).join('\n')
+    : '';
+const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8') + '\n' + extraCss;
 const indexHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'public', 'manifest.json'), 'utf8'));
 

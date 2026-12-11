@@ -66,7 +66,7 @@ test('Reader - decodeBuffer falls back to GBK for legacy encoded files', () => {
 // ── 阅读进度接口（P4 写入保护） ──
 import { createTestDb, seedUser, sqliteTest } from './fake-d1.mjs';
 
-const { handleGetReaderProgress, handlePostReaderProgress } = await import('../workers/src/garden-resources.js');
+const { handleGetReaderProgress, handlePostReaderProgress } = await import('../workers/src/garden/garden-resources.js');
 const integration = sqliteTest;
 
 const progressPost = (body) => new Request('https://x/api/reader/progress', {
@@ -243,7 +243,8 @@ test('Reader Progress Sync - 跨端章节标题智能对齐、书名模糊匹配
 test('Reader - 沉浸阅读模式（Zen Mode）样式与双击切换接线', async () => {
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
-    const css = await fs.readFile(path.join(process.cwd(), 'public', 'style.css'), 'utf8');
+    const css = await fs.readFile(path.join(process.cwd(), 'public', 'style.css'), 'utf8')
+        + '\n' + await fs.readFile(path.join(process.cwd(), 'public', 'css', 'reader.css'), 'utf8');
     const readerSrc = await fs.readFile(path.join(process.cwd(), 'public', 'js', 'reader.js'), 'utf8');
     assert.match(css, /#view-reader-book\.zen-mode\s+\.reader-nav-bottom/, 'style.css 应定义沉浸模式隐藏底栏');
     assert.match(readerSrc, /reader-content-area[\s\S]*?dblclick/, 'reader.js 应绑定双击沉浸模式切换');
@@ -907,7 +908,8 @@ test('Reader Bookshelf UI - 删除按钮默认隐藏防误触（长按显示）�
     const fs = await import('node:fs/promises');
     const path = await import('node:path');
     const readerSrc = await fs.readFile(path.join(process.cwd(), 'public', 'js', 'reader.js'), 'utf8');
-    const cssSrc = await fs.readFile(path.join(process.cwd(), 'public', 'style.css'), 'utf8');
+    const cssSrc = await fs.readFile(path.join(process.cwd(), 'public', 'style.css'), 'utf8')
+        + '\n' + await fs.readFile(path.join(process.cwd(), 'public', 'css', 'reader.css'), 'utf8');
 
     assert.doesNotMatch(readerSrc, /book-card-resplit/, '书架卡片右上角不再保留冗余的刷新切章按钮，仅保留作品下方更新提示');
     assert.match(readerSrc, /show-actions/, '长按书架卡片应切换 show-actions 展示删除按钮');

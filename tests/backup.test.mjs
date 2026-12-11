@@ -45,9 +45,9 @@ const {
     STORAGE_KEY_LAST_BACKUP,
     STORAGE_KEY_GUARD_INTERVAL
 } = await import('../public/js/backup.js');
-const { handleBackupEmail } = await import('../workers/src/garden-sync.js');
+const { handleBackupEmail } = await import('../workers/src/garden/garden-sync.js');
 
-const { rateLimitBuckets } = await import('../workers/src/security-network.js');
+const { rateLimitBuckets } = await import('../workers/src/core/security.js');
 const { state } = await import('../public/js/state.js');
 
 test('Backup - crc32 calculates standard IEEE 802.3 checksums', () => {

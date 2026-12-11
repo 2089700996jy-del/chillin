@@ -88,6 +88,7 @@ const savedUser = (() => {
 })();
 const savedToken = localStorage.getItem('chillin_token') || '';
 
+/** @type {import('../../types/contracts.d.ts').AppState} */
 export const state = {
     authToken: savedToken,
     authUser: savedUser,

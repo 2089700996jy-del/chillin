@@ -29,7 +29,7 @@ import {
     runWebSearchMulti,
     WEB_SEARCH_TIMEOUT_MS,
     WEB_SEARCH_MAX_QUERIES
-} from '../workers/src/bot-web.js';
+} from '../workers/src/bot/bot-web.js';
 
 const NOW = Date.parse('2026-10-23T12:19:00+00:00');
 const SEARCH_JSON = JSON.stringify({

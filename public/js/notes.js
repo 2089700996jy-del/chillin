@@ -9,6 +9,7 @@ import {
     skeletonListHtml,
     isSyncingNow,
     confirmDialog,
+    bindDraftLifecycleFlush,
 } from './utils.js';
 import { state } from './state.js';
 import { ui } from './ui.js';
@@ -236,7 +237,11 @@ export function initNotes() {
             annotations: Array.isArray(currentNoteAnnotations) ? [...currentNoteAnnotations] : [],
             timestamp: Date.now()
         };
-        localStorage.setItem(getNoteDraftKey(noteId), JSON.stringify(draft));
+        try {
+            localStorage.setItem(getNoteDraftKey(noteId), JSON.stringify(draft));
+        } catch (err) {
+            console.warn('[notes] failed to persist local note draft:', err?.message || err);
+        }
     };
 
     const restoreNoteDraft = () => {
@@ -394,7 +399,14 @@ export function initNotes() {
         else discardNoteDraft(editNoteId.value);
     };
     editNoteTitle.addEventListener('input', persistNoteDraftIfNeeded);
+    editNoteTitle.addEventListener('change', persistNoteDraftIfNeeded);
     editNoteContent.addEventListener('input', persistNoteDraftIfNeeded);
+    editNoteContent.addEventListener('change', persistNoteDraftIfNeeded);
+    bindDraftLifecycleFlush({
+        viewId: 'view-note-editor',
+        hasUnsavedChanges: hasUnsavedNoteChanges,
+        saveDraft: saveNoteDraft
+    });
     document.getElementById('btn-restore-note-draft')?.addEventListener('click', restoreNoteDraft);
     document.getElementById('btn-discard-note-draft')?.addEventListener('click', () => discardNoteDraft(editNoteId.value));
 

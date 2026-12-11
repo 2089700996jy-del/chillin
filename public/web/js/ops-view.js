@@ -315,7 +315,7 @@ function renderAdminInspector(s, overview, guard) {
             ? tasks.map((t) => `
                 <div class="web-list-row">
                     <span><strong>${escapeHtml(t.display_name || t.task_key)}</strong> · ${escapeHtml(t.status || 'unknown')}</span>
-                    <span class="web-list-meta">失败 ${escapeHtml(String(t.consecutive_failures || 0))} 次 · ${escapeHtml(String(t.last_duration_ms || 0))} ms</span>
+                    <span class="web-list-meta">失败 ${escapeHtml(String(t.consecutive_failures || 0))} 次 · ${escapeHtml(String(t.last_duration_ms || 0))} ms${t.p95DurationMs != null ? ` (P95 ${escapeHtml(String(t.p95DurationMs))} ms)` : ''}</span>
                 </div>
             `).join('')
             : '<div class="web-list-row"><span>暂无定时任务记录</span><span class="web-list-meta">—</span></div>';

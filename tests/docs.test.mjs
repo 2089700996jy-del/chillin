@@ -100,18 +100,18 @@ test('Docs - 架构规约覆盖核心 Worker 业务领域模块（软约束）',
     // 软约束原则：规约关注核心业务领域覆盖，而非死卡精确数字与微观记账
     const arch = read('.agents/rules/architecture.md');
     const coreDomains = [
-        'workers/src/security.js',
-        'workers/src/auth.js',
-        'workers/src/garden-resources.js',
-        'workers/src/garden-sync.js',
-        'workers/src/garden-books.js',
-        'workers/src/garden-media.js',
-        'workers/src/rag.js',
-        'workers/src/ai.js',
-        'workers/src/agent-goals.js',
-        'workers/src/bot-commands.js',
-        'workers/src/bot-claw.js',
-        'workers/src/maintenance.js'
+        'workers/src/core/security.js',
+        'workers/src/core/auth.js',
+        'workers/src/garden/garden-resources.js',
+        'workers/src/garden/garden-sync.js',
+        'workers/src/garden/garden-books.js',
+        'workers/src/garden/garden-media.js',
+        'workers/src/ai/rag.js',
+        'workers/src/ai/ai.js',
+        'workers/src/agent/agent-goals.js',
+        'workers/src/bot/bot-commands.js',
+        'workers/src/bot/bot-claw.js',
+        'workers/src/core/maintenance.js'
     ];
     for (const mod of coreDomains) {
         assert.ok(arch.includes(mod), '.agents/rules/architecture.md 应包含核心领域模块 ' + mod);

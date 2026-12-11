@@ -7,8 +7,8 @@ import {
     analyzeWeatherData, formatWeatherMessage, runMorningWeatherCare,
     maybeWeatherAnswer, isWeatherQuery, diagnoseWeatherConfig,
     extractCityFromText, resolveUserCity
-} from '../workers/src/bot-weather.js';
-import { runScheduled } from '../workers/src/maintenance.js';
+} from '../workers/src/bot/bot-weather.js';
+import { runScheduled } from '../workers/src/core/maintenance.js';
 
 const integration = sqliteTest;
 
@@ -386,7 +386,7 @@ integration('城市解析 - resolveUserCity 遇到通用词回退至常住城市
 // ── 7处混沌缺陷修复回归验证 ──
 
 test('天气 - [V-04] 明天/后天自然语言天气准确提取对应日期预报，超期提问放行给检索', async () => {
-    const { parseWeatherDateTarget, maybeWeatherAnswer } = await import('../workers/src/bot-weather.js');
+    const { parseWeatherDateTarget, maybeWeatherAnswer } = await import('../workers/src/bot/bot-weather.js');
 
     assert.deepEqual(parseWeatherDateTarget('今天福州会下雨吗'), { index: 0, label: '今天' });
     assert.deepEqual(parseWeatherDateTarget('明天福州会下雨吗'), { index: 1, label: '明天' });
@@ -543,7 +543,7 @@ integration('Adversarial: 过期 context_token 导致推送失败时自动剥离
     assert.equal(acctAfterFallback.last_error, '', '降级成功后 last_error 应保持为空');
 
     // 2) 若剥离后依然全部失败：必须记录 [push:weather] 错误，且不被 markAccountSuccess(轮询成功) 擦掉
-    const { markAccountSuccess } = await import('../workers/src/bot-claw.js');
+    const { markAccountSuccess } = await import('../workers/src/bot/bot-claw.js');
     const failFetcher = async (url, init) => {
         if (String(url).includes('/ilink/bot/sendmessage')) {
             return new Response(JSON.stringify({ ret: -2, errmsg: 'session dead' }));

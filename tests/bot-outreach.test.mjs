@@ -7,8 +7,8 @@ import {
     handleBotOutreachApi, pickFollowUpDelayMs, OUTREACH_TEXT_MAX_BYTES,
     OUTREACH_FOLLOWUP_MIN_MS, OUTREACH_FOLLOWUP_MAX_MS, outreachTurnContent,
     loadUsedRefs
-} from '../workers/src/bot-outreach.js';
-import { buildBotReply } from '../workers/src/bot-commands.js';
+} from '../workers/src/bot/bot-outreach.js';
+import { buildBotReply } from '../workers/src/bot/bot-commands.js';
 
 const integration = sqliteTest;
 

@@ -8,13 +8,13 @@ import {
     extractItemDate,
     scoreMemoryChunk,
     extractDynamicSnippet
-} from '../workers/src/rag.js';
-import { formatPrompt } from '../workers/src/garden-shared.js';
+} from '../workers/src/ai/rag.js';
+import { formatPrompt } from '../workers/src/garden/garden-shared.js';
 import { createTestDb, seedUser, sqliteTest } from './fake-d1.mjs';
-import { retrieveGardenMemories } from '../workers/src/rag.js';
-import { handleAiChat } from '../workers/src/ai.js';
-import { handleAiReview } from '../workers/src/garden-echo.js';
-import { moderateText, callCustomLlm, callCustomLlmWithMessages } from '../workers/src/llm.js';
+import { retrieveGardenMemories } from '../workers/src/ai/rag.js';
+import { handleAiChat } from '../workers/src/ai/ai.js';
+import { handleAiReview } from '../workers/src/garden/garden-echo.js';
+import { moderateText, callCustomLlm, callCustomLlmWithMessages } from '../workers/src/ai/llm.js';
 
 test('RAG - tokenizeQuery extracts keywords and filters stopwords', () => {
     const tokens = tokenizeQuery('请问关于代码重构和深色模式有哪些想法呢？');

@@ -38,6 +38,14 @@ test('PWA - every shipped module is precached, every precached asset exists', as
         assert.ok(sw.includes(`\`/js/${lazy}.js?v=\${APP_V}\``), `sw.js ASSETS 应同步预缓存带版本参数的 /js/${lazy}.js?v=\${APP_V}`);
     }
 
+    // 2.5) css/ 下每个按需样式表都必须在预缓存清单里（含版本参数变体，防离线无样式）
+    const cssDir = path.join(root, SITE, 'css');
+    const cssSheets = (await fs.readdir(cssDir)).filter((f) => f.endsWith('.css'));
+    for (const file of cssSheets) {
+        assert.ok(assets.includes(`/css/${file}`), `css/${file} is not listed in sw.js ASSETS`);
+        assert.ok(sw.includes(`\`/css/${file}?v=\${APP_V}\``), `sw.js ASSETS 应同步预缓存 /css/${file}?v=\${APP_V}`);
+    }
+
     // 3) manifest 引用的图标也要存在
     const manifest = JSON.parse(await fs.readFile(path.join(root, SITE, 'manifest.json'), 'utf8'));
     for (const icon of manifest.icons || []) {

@@ -9,7 +9,7 @@
 - 前端：`public/index.html` + `public/style.css` + `public/app.js` 编排 + `js/` 31 个 ESM 模块（原生无打包）。
 - 后端：Cloudflare Worker `workers/api.js` 网关（≤300 行红线）+ `src/` 48 个领域模块。
 - 数据库：Cloudflare D1（`migrations/0001`–`0045`）+ R2 桶 `chillin-media`。
-- 测试：`npm test` 原生零依赖单测套件（31 套件 / 481 用例，100% 通过）；静态暗病扫描：`npm run audit:system`。
+- 测试：`npm test` 原生零依赖单测套件（31 套件 / 483 用例，100% 通过）；静态暗病扫描：`npm run audit:system`。
 - 站点：Pages `https://chillin-bfc.pages.dev` + Worker `https://chillin-api.2089700996jy.workers.dev`。
 
 ---
@@ -61,8 +61,8 @@
   3. 异常吞错与查重幂等治理：收敛治理静默空 catch {} 块，修复 bot-weather 晨报查重 D1 报错安全熔断跳过；
   4. 全局暗病扫描阻断项（WARN）清零（72 $\rightarrow$ 0）。
 - [ ] **下一批真机健康度深度验证**：
-  1. 笔记与周记草稿：防抖保存补齐 `visibilitychange` 强制保存，消除切后台丢草稿隐患；
-  2. PWA 离线增量同步真机断网恢复核验。
+  1. [x] 笔记与周记草稿：补齐 `visibilitychange` (`hidden`) 与 `pagehide` 强制本地草稿落盘，消除切后台丢草稿隐患；
+  2. [ ] PWA 离线增量同步真机断网恢复核验。
 
 ---
 
@@ -89,8 +89,8 @@ Secrets（勿进仓）：`LLM_API_KEY`、`VAPID_PRIVATE_KEY` 等。
 
 - **已实现的接收端与内核**：
   - D1 迁移 `migrations/0045_ops_system.sql`（`ops_task_state` / `ops_task_runs` / `ops_events` / `ops_qa_runs` / `ops_deployments` / `ops_backup_checks` / `ops_event_deliveries`）。
-  - Cron 节流与分层调度：`workers/src/ops-tasks.js`、`workers/src/maintenance.js`、`workers/src/bot-claw.js`（15 分钟默认心跳、空轮询写库节流、生产/D1 故障严禁无锁降级的重叠保护锁、部分子任务失败标为 `partial_failure`、维护任务分层按 6h/24h 调度且支持 `OPS_MAINTENANCE_SCHEDULE_JSON` 配置）。
-  - 统一事件接收与三元 SHA 校验：`workers/src/ops.js`（`POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签、前置字段校验、`db.batch()` 原子写入接收记录/业务表/告警与 `payload_sha256` 幂等、按 `(repo, workflow)` 最新 QA Run 门禁防乱序覆盖并兼容关闭旧 `qa:<repo>:latest` 告警；`GET /api/ops/overview` 严格分离 `latestRun` 与 `latestSuccessfulRun`）。
+  - Cron 节流与分层调度：`workers/src/ops/ops-tasks.js`、`workers/src/core/maintenance.js`、`workers/src/bot/bot-claw.js`（15 分钟默认心跳、空轮询写库节流、生产/D1 故障严禁无锁降级的重叠保护锁、部分子任务失败标为 `partial_failure`、维护任务分层按 6h/24h 调度且支持 `OPS_MAINTENANCE_SCHEDULE_JSON` 配置）。
+  - 统一事件接收与三元 SHA 校验：`workers/src/ops/ops.js`（`POST /api/internal/ops-events` 分源 Secret HMAC-SHA256 验签、前置字段校验、`db.batch()` 原子写入接收记录/业务表/告警与 `payload_sha256` 幂等、按 `(repo, workflow)` 最新 QA Run 门禁防乱序覆盖并兼容关闭旧 `qa:<repo>:latest` 告警；`GET /api/ops/overview` 严格分离 `latestRun` 与 `latestSuccessfulRun`）。
   - 桌面 Web 端独立运维面板：`public/js/ops.js`（仅桌面端展示，移动端零改动）。
 - **已接通的本仓发送端与探活**：
   - `.github/workflows/ci.yml`：`quality-gate` → `deploy-worker` → (`report-deploy-ops` || `notify-qa`) 解耦执行，注入 `CHILLIN_GIT_SHA` / `CHILLIN_DEPLOYED_AT`，Ops 上报失败不阻断跨仓 QA 派发；CI 缺失上报或派发密钥时 fail-fast 显式报错。

@@ -18,6 +18,7 @@ import {
     filterItemsByYearMonth,
     decodeCssEscapedId,
     generateUniqueId,
+    bindDraftLifecycleFlush,
 } from './utils.js';
 import { state } from './state.js';
 import { ui } from './ui.js';
@@ -344,7 +345,11 @@ export function initWeeklies() {
             workDesc: document.getElementById('edit-work-desc').value,
             timestamp: Date.now()
         };
-        localStorage.setItem(getLocalKey('weeklyDraft'), JSON.stringify(draft));
+        try {
+            localStorage.setItem(getLocalKey('weeklyDraft'), JSON.stringify(draft));
+        } catch (err) {
+            console.warn('[weeklies] failed to persist local weekly draft:', err?.message || err);
+        }
     };
 
     const restoreWeeklyDraft = () => {
@@ -715,6 +720,12 @@ export function initWeeklies() {
         editContentEl.addEventListener('input', updateContentImagePreview);
         editContentEl.addEventListener('change', updateContentImagePreview);
     }
+
+    bindDraftLifecycleFlush({
+        viewId: 'view-editor',
+        hasUnsavedChanges,
+        saveDraft: saveWeeklyDraft
+    });
 
     window.addEventListener('beforeunload', (e) => {
         const activeView = document.querySelector('.view-section.active');

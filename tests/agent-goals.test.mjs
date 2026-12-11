@@ -21,7 +21,7 @@ import {
     handleAgentGoalApi,
     planPrompt,
     coalesceGoalDescriptions
-} from '../workers/src/agent-goals.js';
+} from '../workers/src/agent/agent-goals.js';
 import {
     startGoal,
     continueGoal,
@@ -30,15 +30,15 @@ import {
     runNextTask,
     taskPrompt,
     parseSleepDirective
-} from '../workers/src/agent-executor.js';
-import { maybeRunAgentCommand } from '../workers/src/bot-agent-commands.js';
-import { requestAgentProposal, runProposalTool, PROPOSE_CHOICE_TOOL } from '../workers/src/agent-approvals.js';
-import { checkpointAfterTask, replanRemaining } from '../workers/src/agent-checkpoint.js';
-import { runWebTool, safePublicUrl, isPrivateOrReservedIp, verifyHostDns, distillWebText, wrapUntrustedContent } from '../workers/src/agent-web.js';
-import { savePreference } from '../workers/src/bot-preferences.js';
-import { buildBotReply } from '../workers/src/bot-commands.js';
-import { nextReadyTask, allReadyTasks, formatGoal, listTasks, listApprovalInbox } from '../workers/src/agent-store.js';
-import { claimDueAgentRun, runAutoResume } from '../workers/src/agent-scheduler.js';
+} from '../workers/src/agent/agent-executor.js';
+import { maybeRunAgentCommand } from '../workers/src/bot/bot-agent-commands.js';
+import { requestAgentProposal, runProposalTool, PROPOSE_CHOICE_TOOL } from '../workers/src/agent/agent-approvals.js';
+import { checkpointAfterTask, replanRemaining } from '../workers/src/agent/agent-checkpoint.js';
+import { runWebTool, safePublicUrl, isPrivateOrReservedIp, verifyHostDns, distillWebText, wrapUntrustedContent } from '../workers/src/agent/agent-web.js';
+import { savePreference } from '../workers/src/bot/bot-preferences.js';
+import { buildBotReply } from '../workers/src/bot/bot-commands.js';
+import { nextReadyTask, allReadyTasks, formatGoal, listTasks, listApprovalInbox } from '../workers/src/agent/agent-store.js';
+import { claimDueAgentRun, runAutoResume } from '../workers/src/agent/agent-scheduler.js';
 
 const TASK_PLAN = JSON.stringify({
     tasks: [

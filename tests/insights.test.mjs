@@ -9,7 +9,7 @@ import {
     parseRecordMs,
     handleInsightThreads,
     handleInsightReminder
-} from '../workers/src/insights.js';
+} from '../workers/src/garden/insights.js';
 
 const integration = sqliteTest;
 const DAY = 86400000;

@@ -37,7 +37,7 @@ import {
     REMINDER_FOLLOW_UP_MAX_ATTEMPTS,
     REMINDER_MAX_ACTIVE,
     REMINDER_STALE_MS
-} from '../workers/src/bot-reminders.js';
+} from '../workers/src/bot/bot-reminders.js';
 
 /** 冻结的「现在」：东八区 2026-10-23 20:19 */
 const NOW = Date.parse('2026-10-23T12:19:00+00:00');

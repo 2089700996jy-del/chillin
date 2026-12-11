@@ -5,9 +5,9 @@ import {
     getAgentToolDefs,
     validateToolArgs,
     executeAgentTool
-} from '../workers/src/ai-tools.js';
-import { runAgent } from '../workers/src/ai-runtime.js';
-import { needsRecordEvidence } from '../workers/src/ai.js';
+} from '../workers/src/ai/ai-tools.js';
+import { runAgent } from '../workers/src/ai/ai-runtime.js';
+import { needsRecordEvidence } from '../workers/src/ai/ai.js';
 import { createTestDb, seedUser, sqliteTest } from './fake-d1.mjs';
 
 function toolCall(name, args, id = 'call_1') {

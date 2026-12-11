@@ -14,11 +14,11 @@ import {
     handleGetFeeds,
     handleGetReaderProgress,
     handlePostReaderProgress
-} from '../workers/src/garden-resources.js';
-import { handleSyncPull, handleSyncBatch, handleHeatmap } from '../workers/src/garden-sync.js';
-import { handleExport } from '../workers/src/garden-export.js';
-import { scanAndAudit } from '../workers/src/audit.js';
-import { isOwnedRecord } from '../workers/src/garden-shared.js';
+} from '../workers/src/garden/garden-resources.js';
+import { handleSyncPull, handleSyncBatch, handleHeatmap } from '../workers/src/garden/garden-sync.js';
+import { handleExport } from '../workers/src/garden/garden-export.js';
+import { scanAndAudit } from '../workers/src/core/audit.js';
+import { isOwnedRecord } from '../workers/src/garden/garden-shared.js';
 
 // node:sqlite 需要 Node >= 22.5；项目已统一到 Node 22.5+ 基线
 const integration = sqliteTest;
@@ -823,7 +823,7 @@ integration('Garden Isolation - 越权 PUT 他人笔记/周记/随手记返回 4
     await seedUser(db, 2);
 
     const { handlePostNote, handlePutNote, handlePostWeekly, handlePutWeekly, handlePostFeed, handlePutFeed } =
-        await import('../workers/src/garden-resources.js');
+        await import('../workers/src/garden/garden-resources.js');
 
     const req = (body) => new Request('https://x/api/test', {
         method: 'PUT',
@@ -856,7 +856,7 @@ integration('Garden Isolation - 越权 DELETE 他人笔记/周记/收藏/提示�
         handlePostBookmark, handleDeleteBookmark,
         handlePostPrompt, handleDeletePrompt,
         handlePostFeed, handleDeleteFeed
-    } = await import('../workers/src/garden-resources.js');
+    } = await import('../workers/src/garden/garden-resources.js');
 
     const req = (body) => new Request('https://x/api/test', {
         method: 'POST',

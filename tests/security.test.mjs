@@ -8,7 +8,7 @@ import {
     readTextCapped,
     readJsonCapped,
     jsonResponse
-} from '../workers/src/security.js';
+} from '../workers/src/core/security.js';
 
 test('Security - sniffImageMime accurately detects image headers', () => {
     // JPEG
@@ -75,7 +75,7 @@ test('Security - isValidRecordId validates positive safe integers', () => {
 });
 
 test('Security - session token extraction and cookie hardening', async () => {
-    const { extractSessionToken, sessionCookieHeader, SESSION_COOKIE } = await import('../workers/src/auth.js');
+    const { extractSessionToken, sessionCookieHeader, SESSION_COOKIE } = await import('../workers/src/core/auth.js');
 
     const bearerReq = new Request('https://example.com/api/auth/me', { headers: { Authorization: 'Bearer abc123' } });
     assert.equal(extractSessionToken(bearerReq), 'abc123');
@@ -107,7 +107,7 @@ test('Security - session token extraction and cookie hardening', async () => {
 });
 
 test('Security - session tokens are hashed at rest', async () => {
-    const { tokenHash } = await import('../workers/src/auth.js');
+    const { tokenHash } = await import('../workers/src/core/auth.js');
     const hashed = await tokenHash('raw-token-123');
     assert.match(hashed, /^[0-9a-f]{64}$/);
     assert.equal(hashed, await tokenHash('raw-token-123'));
@@ -183,7 +183,7 @@ test('Security - CSP hashes cover every inline script and forbid unsafe-inline',
 });
 
 test('Security - shared rate limiter enforces limits and degrades safely', async () => {
-    const { checkRateLimitShared, cleanupRateLimits, getClientIp } = await import('../workers/src/security.js');
+    const { checkRateLimitShared, cleanupRateLimits, getClientIp } = await import('../workers/src/core/security.js');
 
     // 模拟 D1 的原子 upsert 语义
     const rows = new Map();
@@ -225,7 +225,7 @@ test('Security - shared rate limiter enforces limits and degrades safely', async
 });
 
 test('Security - client IP is trusted only when the proxy secret matches', async () => {
-    const { getClientIp } = await import('../workers/src/security.js');
+    const { getClientIp } = await import('../workers/src/core/security.js');
     const env = { PROXY_SHARED_SECRET: 'test-secret' };
 
     // 反代带来的真实 IP + 正确密钥 → 采信
@@ -246,7 +246,7 @@ test('Security - client IP is trusted only when the proxy secret matches', async
 });
 
 test('Auth - device descriptions summarise user agents for the session list', async () => {
-    const { describeUserAgent } = await import('../workers/src/auth.js');
+    const { describeUserAgent } = await import('../workers/src/core/auth.js');
 
     const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
     const edge = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0';
@@ -260,7 +260,7 @@ test('Auth - device descriptions summarise user agents for the session list', as
 });
 
 test('Audit - retention cleanup only deletes rows older than the window', async () => {
-    const { cleanupAuditLogs } = await import('../workers/src/audit.js');
+    const { cleanupAuditLogs } = await import('../workers/src/core/audit.js');
 
     const calls = [];
     const db = {

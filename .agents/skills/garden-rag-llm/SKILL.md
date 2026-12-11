@@ -9,7 +9,7 @@ description: 数字花园智能记忆检索（RAG）、自然语言时间窗口�
 
 ---
 
-## 1. 记忆检索与 RAG 核心架构 (`workers/src/rag.js`)
+## 1. 记忆检索与 RAG 核心架构 (`workers/src/ai/rag.js`)
 
 数字花园的记忆回响（Garden Echo）基于零外部依赖的边缘轻量 RAG 引擎，全流程纯原生 ESM 实现：
 
@@ -39,7 +39,7 @@ description: 数字花园智能记忆检索（RAG）、自然语言时间窗口�
 
 ---
 
-## 2. 双模大模型边缘通信 (`workers/src/llm.js`)
+## 2. 双模大模型边缘通信 (`workers/src/ai/llm.js`)
 
 Worker 支持 **主备容灾与零门槛降级** 的双模 LLM 调用架构：
 

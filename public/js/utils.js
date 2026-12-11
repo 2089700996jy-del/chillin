@@ -507,4 +507,50 @@ export function initAppTheme() {
     return effective;
 }
 
+/**
+ * 移动端 PWA 切后台 / 划掉防丢草稿钩子：
+ * iOS Safari 与移动端 PWA 经常不触发 beforeunload，因此统一监听
+ * visibilitychange (hidden) 与 pagehide，在编辑态有未保存改动时立刻同步落盘本地草稿，
+ * 不覆盖正式记录，重进后走既有草稿恢复提示。
+ */
+export function bindDraftLifecycleFlush({
+    viewId,
+    hasUnsavedChanges,
+    saveDraft,
+    doc = typeof document !== 'undefined' ? document : null,
+    win = typeof window !== 'undefined' ? window : null
+} = {}) {
+    const flush = () => {
+        if (!doc || typeof hasUnsavedChanges !== 'function' || typeof saveDraft !== 'function') return false;
+        const activeView = typeof doc.querySelector === 'function' ? doc.querySelector('.view-section.active') : null;
+        if (!activeView || activeView.id !== viewId) return false;
+        if (!hasUnsavedChanges()) return false;
+        saveDraft();
+        return true;
+    };
+    const onVisibilityChange = () => {
+        if (doc && doc.visibilityState === 'hidden') flush();
+    };
+    const onPageHide = () => {
+        flush();
+    };
+    if (doc && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('pagehide', onPageHide);
+    }
+    return {
+        flush,
+        dispose() {
+            if (doc && typeof doc.removeEventListener === 'function') {
+                doc.removeEventListener('visibilitychange', onVisibilityChange);
+            }
+            if (win && typeof win.removeEventListener === 'function') {
+                win.removeEventListener('pagehide', onPageHide);
+            }
+        }
+    };
+}
+
 

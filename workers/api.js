@@ -5,7 +5,7 @@ import {
     withCors,
     jsonResponse,
     oversizedRequestResponse
-} from './src/security.js';
+} from './src/core/security.js';
 
 import {
     authenticate,
@@ -19,35 +19,35 @@ import {
     handleRevokeSession,
     handleMe,
     handlePushSubscribe
-} from './src/auth.js';
+} from './src/core/auth.js';
 
 import {
     handleAiChat
-} from './src/ai.js';
+} from './src/ai/ai.js';
 
 import {
     handleUpload,
     handleFileView,
-} from './src/garden-media.js';
+} from './src/garden/garden-media.js';
 
 import {
     handleListReaderBooks,
     handlePutReaderBook,
     handleGetReaderBook,
     handleDeleteReaderBook,
-} from './src/garden-books.js';
+} from './src/garden/garden-books.js';
 
 import {
     handleGardenResourceApi,
     handleClipBookmark
-} from './src/garden-resources.js';
+} from './src/garden/garden-resources.js';
 
 import {
     handleSyncPull,
     handleSyncBatch,
     handleHeatmap,
     handleBackupEmail
-} from './src/garden-sync.js';
+} from './src/garden/garden-sync.js';
 
 import {
     handleEchoGenerate,
@@ -55,17 +55,17 @@ import {
     handleDeleteEchoCard,
     handleAiReview,
     handleAuditScan
-} from './src/garden-echo.js';
-import { handleInsightThreads, handleInsightReminder } from './src/insights.js';
-import { handleExport } from './src/garden-export.js';
-import { handleAgentGoalApi } from './src/agent-goals.js';
-import { handleClawApi } from './src/bot-claw.js';
-import { handleBotProfileApi } from './src/bot-memory.js';
-import { handleBotPreferencesApi } from './src/bot-preferences.js';
-import { handleBotOutreachApi } from './src/bot-outreach.js';
-import { runScheduled } from './src/maintenance.js';
-import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck } from './src/ops.js';
-import { recordOpsEvent } from './src/ops-tasks.js';
+} from './src/garden/garden-echo.js';
+import { handleInsightThreads, handleInsightReminder } from './src/garden/insights.js';
+import { handleExport } from './src/garden/garden-export.js';
+import { handleAgentGoalApi } from './src/agent/agent-goals.js';
+import { handleClawApi } from './src/bot/bot-claw.js';
+import { handleBotProfileApi } from './src/bot/bot-memory.js';
+import { handleBotPreferencesApi } from './src/bot/bot-preferences.js';
+import { handleBotOutreachApi } from './src/bot/bot-outreach.js';
+import { runScheduled } from './src/core/maintenance.js';
+import { handleInternalOpsEvent, handleOpsApi, handleHealthCheck } from './src/ops/ops.js';
+import { recordOpsEvent } from './src/ops/ops-tasks.js';
 
 /** Keep in sync with js/version.js — used by PWA update probe (bypasses Pages CDN). */
 const APP_VERSION = '2.5.314';

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestDb, sqliteTest } from './fake-d1.mjs';
-import { rateLimitBuckets } from '../workers/src/security-network.js';
-import { hashPassword, verifyPassword, PBKDF2_ITERATIONS } from '../workers/src/security-crypto.js';
+import { rateLimitBuckets } from '../workers/src/core/security.js';
+import { hashPassword, verifyPassword, PBKDF2_ITERATIONS } from '../workers/src/core/security.js';
 import {
     handleRegister,
     handleLogin,
@@ -13,7 +13,7 @@ import {
     handleChangePassword,
     handlePushSubscribe,
     tokenHash,
-} from '../workers/src/auth.js';
+} from '../workers/src/core/auth.js';
 
 const integration = sqliteTest;
 const env = { ALLOW_REGISTRATION: 'true', PROXY_SHARED_SECRET: 'test-secret' };
@@ -90,7 +90,7 @@ integration('Push - notifyAgentUser 按 device_id 严格消抖，同一设备绝
     const registered = await handleRegister(jsonRequest('https://x/api/auth/register', { username: 'pushtester', password: 'passw0rd1' }), env, db);
     const { userId } = await registered.json();
 
-    const { notifyAgentUser } = await import('../workers/src/agent-approvals.js');
+    const { notifyAgentUser } = await import('../workers/src/agent/agent-approvals.js');
 
     await db.prepare("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, device_id, created_at, updated_at) VALUES (?1, 'https://push.example/dev1', 'k1', 'a1', 'device-alpha', datetime('now', '+8 hours'), datetime('now', '+8 hours'))").bind(userId).run();
     await db.prepare("INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, created_at, updated_at) VALUES (?1, 'https://push.example/old-orphan', 'k2', 'a2', datetime('now', '+8 hours'), datetime('now', '+8 hours'))").bind(userId).run();
