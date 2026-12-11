@@ -28,17 +28,20 @@
 
 ---
 
-## 3. 服务端出站抓取 (SSRF) 防御 —— 白名单制
+## 3. 服务端出站抓取 (SSRF) 防御
 
-服务端出站抓取点仅收敛于外链速览（[`workers/src/bot/bot-links.js`](../../workers/src/bot/bot-links.js)），严格实行白名单与防御式网络约束：
+当前所有服务端出站抓取入口均须严格执行协议、主机与体积封顶约束：
 
-1. **域名白名单**：只允许 `xiaoyuzhoufm.com`（页面）与 `xyzcdn.net`（图床）及其子域；**不做通用外链预览**，白名单之外的 URL 绝不出站请求。
-2. **协议与端口**：只允许 `https:`，端口必须是 443（显式非默认端口一律拒绝）；拒绝包含 userinfo 的 URL。
-3. **主机形态与私网阻断**：严格拒绝 IP 字面量（含 IPv4/IPv6）、`localhost` / `*.local` 与私网/链路本地/云元数据网段（10.x / 127.x / 169.254.x / 172.16-31.x / 192.168.x）；FQDN 尾点先归一化再比对后缀。
-4. **重定向逐跳复核**：必须使用 `redirect: 'manual'` 手动跟随，每一跳重定向目标都重新过白名单校验（最多 3 跳），严禁交给 fetch 自动跟随。
-5. **超时与体积封顶**：设置 `AbortSignal.timeout(6000)`；HTML ≤ 512KB、封面 ≤ 4MB，读取时按上限截断并 `cancel()`，严禁无界读入内存。
-6. **优雅降级**：网络异常或抓取失败时如实告知用户，提供「记录：<链接>」的文本兜底，抓取不到的内容绝不入库。
-7. **可选代理代读**：直连被目标出口封禁（如 HTTP 403）时，若环境变量配置了 `LINK_READER_API_KEY`，才允许将白名单内的目标 URL 交给第三方读取服务（默认 `https://r.jina.ai`，可用 `LINK_READER_URL` 覆盖，且仅接受 https、拒绝 userinfo）；密钥严禁入库或输出至日志；未配置密钥时该路径完全关闭。代读返回的封面图片仍须严格过图床白名单，严禁热链第三方图片。请求声明 `Accept: text/html`；若响应仍为 JSON，优先解析内嵌 HTML 内容，字段仅作无封面时的元数据回落。
+1. **微信外链速览（[`workers/src/bot/bot-links.js`](../../workers/src/bot/bot-links.js)）——严格白名单制**：
+   * **域名白名单**：只允许 `xiaoyuzhoufm.com`（页面）与 `xyzcdn.net`（图床）及其子域，白名单之外绝不出站请求；
+   * **协议与端口**：只允许 `https:` 且端口 443，拒绝含 userinfo 的 URL；
+   * **可选代读**：直连被封禁（如 403）且配置了 `LINK_READER_API_KEY` 时，才允许交由 HTTPS 代读服务，封面图仍须过图床白名单。
+2. **Agent 联网与网页书签剪藏（[`workers/src/agent/agent-web.js`](../../workers/src/agent/agent-web.js) 与 [`workers/src/garden/garden-resources.js`](../../workers/src/garden/garden-resources.js) `/api/bookmarks/clip`）——公网 HTTPS + 严格私网阻断**：
+   * 仅允许公开 `https:`（剪藏兼容 `http:` 公网链接时同样执行私网拦截），拒绝 `userinfo`、IP 字面量（IPv4/IPv6）、`localhost` / `*.local` 与私网/链路本地/云元数据网段（10.x / 127.x / 169.254.x / 172.16-31.x / 192.168.x）；FQDN 尾点先归一化再校验。
+3. **通用出站铁律（全部出站入口适用）**：
+   * **重定向逐跳复核**：使用 `redirect: 'manual'` 手动跟随，每一跳重新过主机/私网校验（最多 3 跳），严禁交给 `fetch` 自动跟随；
+   * **超时与体积封顶**：必须设置 `AbortSignal.timeout(...)` 并按字节上限边读边截断（超限即 `cancel()`），严禁无界读入内存；
+   * **外部内容视为不可信数据**：抓取正文一律做长度截断与转义/清洗，不作为可执行指令或可信 HTML 信任。
 
 ---
 

@@ -27,8 +27,8 @@
 | **PWA 离线缓存 / Service Worker** | [`tests/sw.test.mjs`](../../tests/sw.test.mjs) | 预缓存清单与 `public/js/*.js` 一一对应、清单资源与 manifest 图标必须存在、模块请求绝不回退 `index.html`。 |
 | **领域 CRUD / 同步 / 审计** | [`tests/garden.test.mjs`](../../tests/garden.test.mjs) | 资源 CRUD、跨用户归属隔离、软删墓碑不可复活、批量增量推送、热力图按用户聚合（基于 `node:sqlite` 真实执行 migrations）。 |
 | **会话与鉴权** | [`tests/auth.test.mjs`](../../tests/auth.test.mjs) | 会话令牌只存哈希、刷新时轮换、设备列表标记当前会话、单设备吊销与全端退出只影响本账号。 |
-| **架构红线 / 网关瘦身** | [`tests/architecture.test.mjs`](../../tests/architecture.test.mjs) | `workers/api.js` 300 行红线、各子域模块被路由引用、网关内不得出现 SQL 与 LLM 供应商细节、`/api/health` 必须为公开路由。 |
-| **文档与代码一致性** | [`tests/docs.test.mjs`](../../tests/docs.test.mjs) | README 的模块数 / 迁移范围 / 测试套件数必须等于磁盘真实数量、`architecture.md` 模块表必须覆盖全部 `workers/src/*.js`、各文档版本号必须一致（见 §5）。 |
+| **架构红线 / 网关职责** | [`tests/architecture.test.mjs`](../../tests/architecture.test.mjs) | 网关路由引用核心子域模块、严禁在网关内写业务 SQL 与 LLM 供应商细节、`/api/health` 为公开路由、前端懒加载与体积预算。 |
+| **文档与代码一致性** | [`tests/docs.test.mjs`](../../tests/docs.test.mjs) | 迁移范围一致、文档本地链接与内联路径无死链、各版本锚点一致、核心业务子域覆盖（见 §5）。 |
 | **媒体存储 / 图片上传与下发** | [`tests/media.test.mjs`](../../tests/media.test.mjs) | 图片字节入 R2、`Range` → 206 与 `Content-Range`、访问令牌拒绝、历史 D1 BLOB 兼容、未绑定 R2 时的兜底写入、备份快照保留策略。 |
 | **阅读器云书库** | [`tests/books.test.mjs`](../../tests/books.test.mjs) | 书目元数据与 R2 正文一致、跨用户隔离、同指纹 upsert 不重复、软删回收对象、删书连带清理阅读进度。 |
 | **路由接线 / 新增接口** | [`tests/router.test.mjs`](../../tests/router.test.mjs) | 走真实 `workers/api.js` 路由表与真实会话 Cookie，验证 CRUD、上传与令牌下发、未知子路径 404。 |
@@ -79,6 +79,10 @@ npx wrangler deploy --dry-run
 * `feat(...)`: 新功能或新业务模块（例如 `feat(rag): add prompt retrieval`）
 * `fix(...)`: 修复缺陷或崩溃（例如 `fix(sw): prevent offline fallback to index.html`）
 * `perf(...)`: 性能提升（例如 `perf(sync): single rtt aggregated pull`）
+* `refactor(...)`: 代码重构（例如 `refactor(worker): group modules by domain`）
+* `docs(...)`: 文档、报告或开发规约变更（例如 `docs: update rules`）
+* `test(...)`: 增加或更新自动化测试用例（例如 `test(search): add highlight xss tests`）
+* `style(...)`: 不影响代码逻辑的样式或格式变动
 
 ---
 
@@ -109,24 +113,20 @@ npx wrangler deploy --dry-run
 
 自动化测试守住核心底线，而非制造微观阻碍：
 
-* `PROGRESS.md` 作为单一事实源，记录套件与用例数、迁移范围与版本锚点，由 [`tests/docs.test.mjs`](../../tests/docs.test.mjs) 校验；
+* `PROGRESS.md` 作为单一事实源，记录迁移范围、版本锚点与功能健康度，由 [`tests/docs.test.mjs`](../../tests/docs.test.mjs) 校验（不死锁精确单测用例数，减少新增测试时的文档摩擦）；
 * 核心业务领域架构与路径引用有效性保持健康；
-* 每次大版本或疑难暗病排查前，建议执行 `npm run audit:system`（调用 [`scripts/system-audit.mjs`](../../scripts/system-audit.mjs)）进行静态契约健康体检。
+* 每次大版本或疑难暗病排查前，建议执行 `npm run audit:system`（调用 [`scripts/system-audit.mjs`](../../scripts/system-audit.mjs)）进行静态契约健康体检；核心契约可用 `npm run typecheck` 做零构建静态类型检查。
 
 ### 5.4 例外说明
 
 * `CHANGELOG.md` 由 `npm run changelog` 从 git 历史生成，**不要手改**；历史条目里的旧功能名（如 Microlink、小宇宙）是当时的事实，保持原样；
 * `.agents/skills/` 下的第三方技能包自带文档，不纳入本要求。
-* `refactor(...)`: 代码重构（例如 `refactor(worker): modularize into workers/src`）
-* `docs(...)`: 文档、报告或开发规约变更（例如 `docs: update rules`）
-* `test(...)`: 增加或更新自动化测试用例（例如 `test(search): add highlight xss tests`）
-* `style(...)`: 不影响代码逻辑的样式或格式变动
 
 > 推荐直接用 [`npm run ship`](../../scripts/ship.mjs) 代替手工流程：它会先跑单测与预打包演练，再做版本联动，并强制校验提交信息格式（`--push` 可一并推送）。
 >
 > 它还会**校验远端 D1 迁移是否全部应用**：本地测试通过 `fake-d1` 执行**全部**迁移，因此「迁移漏应用」这类漂移在本地永远测不出来——`0019_reader_progress.sql` 曾因此漏应用 12 天，而依赖它的接口已随 Worker 上线，线上持续报 `no such table`。发现未应用迁移时 `ship` 直接中断并给出 `wrangler d1 migrations apply DB --remote`。
 
-### 5.4 双轨部署与生产一致性验证机制
+### 5.5 双轨部署与生产一致性验证机制
 
 1. **Worker 部署与 D1 迁移权责解耦 (最小权限原则)**：
    * **D1 迁移为有状态数据库演进**：CI 中配置的 `CLOUDFLARE_API_TOKEN` 仅具备边缘 Worker 脚本发布权限，不持有破坏性数据库变更权限；

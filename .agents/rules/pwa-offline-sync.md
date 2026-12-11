@@ -10,8 +10,8 @@
    * 在拦截 `/js/` 目录下的 ES 模块请求时，**离线状态下严禁将请求回退到 `/index.html`**；
    * 浏览器将 HTML 网页内容作为 JS 解析会立即抛出 `Uncaught SyntaxError: Unexpected token '<'`，造成应用离线彻底瘫痪；
    * 离线时对于模块请求，必须严格从本地 Cache 匹配已缓存的 JS 脚本。
-2. **全量核心模块预缓存 (Pre-cache All 31 Modules)**：
-   * `public/sw.js` 的静态预缓存列表 `ASSETS` 必须完整维护前端全部 31 个核心模块路径（`actions`, `agent-goals`, `api`, `auth`, `backup`, `bookmarks`, `bot-claw-ui`, `config`, `daily-spark`, `db`, `echo-ai`, `evergreen-topics`, `feeds`, `feature-loader`, `insights`, `notes`, `ops`, `prompts`, `pwa-update`, `reader`, `router`, `search`, `state`, `sync`, `trusted-types`, `ui`, `upload`, `utils`, `version`, `weeklies`, `wikilinks`）；
+2. **全量核心模块与按需样式预缓存**：
+   * `public/sw.js` 的静态预缓存列表 `ASSETS` 必须覆盖 `public/js/` 下全部前端 ESM 模块以及 `public/css/` 下全部按需样式表（含 `?v=${APP_V}` 版本参数项），由 `tests/sw.test.mjs` 自动校验；
    * 安装期（`install` 事件）必须使用 `Promise.allSettled` 进行静默容错缓存，防止单个非致命资源加载失败导致整个 Service Worker 拒绝激活。
 3. **运行时缓存写入：模块 SWR，导航/静态资源网络优先，响应不等写盘**：
    * 模块 JS 走 **stale-while-revalidate**：先用精确 `cache.match(request)`（不加 `ignoreSearch`，防止新 `app.js?v=` 命中旧入口）立即返回缓存，同时后台 `fetch` 新版本；只有缓存缺失时才等网络，网络失败再按 `ignoreSearch` 回退离线缓存。模块请求**永远不得**回退 `/index.html`；
@@ -26,7 +26,7 @@
 
 1. **本地存储先行 (Local-First Resilience)**：
    * 任何新笔记、周记、随手记创建或编辑操作，必须首先**同步持久化到本地**（`public/js/db.js` 的 `idbSet`：IndexedDB 为主存、`localStorage` 仅作镜像兜底），确保断网或崩溃时内容绝对安全；只改内存 `state` 而不落盘，等同于没保存；
-   * 周记与笔记的编辑页面必须具备草稿暂存（Draft Save）与崩溃恢复机制。
+   * 周记与笔记的编辑页面必须具备草稿暂存（Draft Save）与崩溃恢复机制，并通过 `visibilitychange`（`hidden`）与 `pagehide` 钩子保障移动端切后台或划掉时不丢未保存草稿。
 2. **聚合增量拉取 (`GET /api/sync/pull`)**：
    * 前端同步必须优先调用聚合增量拉取接口；默认每次 RTT 同时拉取 5 张业务表的一页（`page_size=100`），用服务端 keyset 游标逐页合并，最终仍写满完整本地缓存；
    * 严禁退化为针对 5 个端点的低效串行拉取循环；分页也不能改变“一次请求覆盖 5 张表”的聚合形态；
