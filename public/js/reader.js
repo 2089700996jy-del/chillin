@@ -2,7 +2,7 @@
 import { escapeHtml, showToast, confirmDialog, applyAppTheme } from './utils.js';
 import { actions } from './actions.js';
 import { setHtml } from './trusted-types.js';
-import { apiRequest, fetchWithFallback } from './api.js';
+import { apiRequest, fetchWithFallback, waitForSessionInit } from './api.js';
 import { state } from './state.js';
 import { openDatabase, readerDbPut, readerDbGet, readerDbGetAll, readerDbDelete } from './db.js';
 import {
@@ -184,6 +184,7 @@ export function initReader() {
 
     /** 补推积压进度（联网 / 打开书 / 成功推送后调用）；离线时试一条就停，避免连环失败 */
     async function flushQueuedProgress() {
+        await waitForSessionInit();
         if (!state.authToken && !state.cookieSession) return;
         const pending = Object.values(loadProgressQueue()).sort((a, b) => Number(a.client_ts || 0) - Number(b.client_ts || 0));
         for (const payload of pending.slice(0, 5)) {
@@ -337,6 +338,7 @@ export function initReader() {
 
     /** 拉取云端书目（含墓碑过滤，未登录或离线时返回空，不影响本地书架） */
     async function fetchCloudBooks() {
+        await waitForSessionInit();
         if (!state.authToken && !state.cookieSession) { cloudBooks = []; cloudTombstones = new Set(); cloudBooksSynced = false; return cloudBooks; }
         try {
             const list = await apiRequest('/api/reader/books?include_deleted=1');
@@ -780,6 +782,7 @@ export function initReader() {
 
     /** 同步云端进度至本地书架，若本地有更新的未同步阅读进度则回推云端 */
     async function syncBookshelfProgress(books) {
+        await waitForSessionInit();
         if (!state.authToken && !state.cookieSession) return;
         try {
             const list = await apiRequest('/api/reader/progress');
@@ -940,6 +943,7 @@ export function initReader() {
     };
 
     async function pullCloudProgressForCurrentBook(options = {}) {
+        await waitForSessionInit();
         if (!currentBookId || !currentBook || (!state.authToken && !state.cookieSession)) return false;
         const targetBookId = currentBookId;
         try {

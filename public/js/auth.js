@@ -367,6 +367,13 @@ export function setSessionInitPromise(promise) {
     sessionInitPromise = wrapped;
 }
 
+/** 等待启动期会话恢复（restoreCookieSession）完成，避免懒加载模块在 cookieSession 落位前误判未登录 */
+export async function waitForSessionInit() {
+    if (sessionInitPromise) {
+        await sessionInitPromise.catch(() => {});
+    }
+}
+
 export async function apiRequest(path, options = {}) {
     const isAuthEndpoint = path === '/api/auth/refresh' || path === '/api/auth/login' || path === '/api/auth/register' || path === '/api/auth/logout';
     // 启动恢复（/api/auth/me -> /api/auth/refresh）或 Cookie 令牌轮换期间，

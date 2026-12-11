@@ -16,6 +16,7 @@ export {
     logoutAllDevices,
     refreshSession,
     setSessionInitPromise,
+    waitForSessionInit,
     openSecurityModal,
 } from './auth.js';
 
