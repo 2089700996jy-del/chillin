@@ -36,13 +36,24 @@ import { bindSettingsDrawer } from './js/settings-drawer.js';
 
 initAppTheme();
 
+let lastRenderedView = null;
+
 function renderCurrentView(view = webUi.currentView) {
     const root = document.getElementById('web-content');
     if (!root) return;
 
+    const viewChanged = view !== lastRenderedView;
+    lastRenderedView = view;
+
     document.querySelectorAll('[data-dock-view]').forEach((btn) => {
         btn.classList.toggle('active', btn.getAttribute('data-dock-view') === view);
     });
+
+    if (viewChanged) {
+        root.classList.remove('is-entering');
+        void root.offsetWidth;
+        root.classList.add('is-entering');
+    }
 
     if (view === 'ops') {
         if (webUi.opsOverview && canAccessOps(state.authUser)) {
@@ -244,11 +255,20 @@ document.addEventListener('DOMContentLoaded', () => {
         setAppThemeMode(next);
     });
 
-    document.getElementById('web-dock-sync')?.addEventListener('click', () => {
-        syncFromApi(true).catch(() => {});
-        fetchOpsOverview(() => {
-            if (webUi.currentView === 'ops') renderCurrentView('ops');
-        });
+    document.getElementById('web-dock-sync')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        if (btn?.classList.contains('is-syncing')) return;
+        btn?.classList.add('is-syncing');
+        try {
+            await Promise.allSettled([
+                syncFromApi(true),
+                fetchOpsOverview(() => {
+                    if (webUi.currentView === 'ops') renderCurrentView('ops');
+                }),
+            ]);
+        } finally {
+            btn?.classList.remove('is-syncing');
+        }
     });
 
     document.querySelector('[data-dock-view="ops"]')?.addEventListener('click', () => {
